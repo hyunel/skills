@@ -30,4 +30,13 @@ python3 "${HERMES_SKILL_DIR}/scripts/scrape.py" search \
 
 ## 候选展示
 
-存在多个合理匹配时，列出候选供用户选择，不得只回复“没有找到唯一匹配”。`scrape.py` 将不同 TMDB 类型统一为 `title`、`original_title`、`release_date`、`year`、`kind` 和 `id` 等字段；展示名称、TMDB 原名、年份或日期、类型和 TMDB ID，可同时提供原始语言等有助于区分的信息。没有合理结果时再说明未找到。
+列出所有可能的候选供用户选择，不得只回复“没有找到唯一匹配”。
+
+按下方格式列出（项间空一行），缺失项直接省略，不得猜测；`原名`与 `title` 相同时省略，`简介`仅在同名条目难以区分时附 1 句：
+
+```text
+1. **<title>**（<剧集/电影>｜<release_date 或 year>）
+   - 原名：<original_title>
+   - TMDB：[<kind>/<id>](https://www.themoviedb.org/<kind>/<id>)｜语言：`<original_language>`
+   - 简介：<一句话简述>
+```

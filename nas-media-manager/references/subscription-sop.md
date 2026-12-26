@@ -149,6 +149,15 @@ python3 "${HERMES_SKILL_DIR}/scripts/subscription.py" status \
 
 返回的 `progress` 按条目状态计数，互不重叠：`historical`（创建时已有，不处理）、`waiting_air`（未播出）、`pending`（RSS 待 Agent 核对，或剧集待搜索、提交）、`downloading`（已提交，下载中）、`complete`（下载完成，待确认入库）、`handled`（已确认入库）、`skipped`（Agent 已核实无需下载，详情含 `skip_reason`）、`error`（失败）；`total` 为已知条目总数。
 
+向用户列出订阅时，按下方格式列出（项间空一行）；无偏好时省略`偏好`行，`进度`忽略 `historical` 仅列非零项（全为零时写“无待处理”）：
+
+```text
+1. **<标题>**（<剧集 S01 / 电影>｜<RSS/搜索>｜<进行中/已完结>）
+   - ID：`<id>`｜TMDB：[<kind>/<tmdb_id>](https://www.themoviedb.org/<kind>/<tmdb_id>)
+   - 偏好：<preference>
+   - 进度：<已入库 / 待入库 / 下载中 / 待处理 / 未播出 / 已跳过 / 失败>
+```
+
 修改订阅（只传入需要修改的参数）：
 
 ```bash
