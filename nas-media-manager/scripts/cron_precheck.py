@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
-import json
 import pathlib
 import sys
-
 
 SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
+from common.cli import emit, run_cli
 from common.config import Config
 
 
@@ -37,8 +36,6 @@ class CronPrecheck:
                 "import pathlib\n"
                 f"path = pathlib.Path({module_path!r})\n"
                 "spec = importlib.util.spec_from_file_location('nas_media_cron', path)\n"
-                "if spec is None or spec.loader is None:\n"
-                "    raise RuntimeError(f'Cannot load cron module: {path}')\n"
                 "module = importlib.util.module_from_spec(spec)\n"
                 "spec.loader.exec_module(module)\n"
                 f"raise SystemExit(module.CronPrecheck.run_gate({mode!r}))\n",
@@ -69,42 +66,15 @@ class CronPrecheck:
         else:
             raise ValueError(f"Unsupported cron mode: {mode!r}")
 
-        print(
-            json.dumps(
-                {"wakeAgent": wake, "event": event, **result},
-                ensure_ascii=False,
-                separators=(",", ":"),
-            )
-        )
+        emit({"wakeAgent": wake, "event": event, **result}, compact=True)
         return 0
 
 
-def main() -> int:
+def _dispatch() -> tuple[str, dict[str, dict[str, str]]]:
     if sys.argv[1:] != ["install"]:
         raise ValueError("Usage: cron_precheck.py install")
-
-    print(
-        json.dumps(
-            {
-                "ok": True,
-                "code": "CRON_RUNNERS_INSTALLED",
-                "scripts": CronPrecheck.install(),
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-    )
-    return 0
+    return "Cron runners installed", {"scripts": CronPrecheck.install()}
 
 
 if __name__ == "__main__":
-    try:
-        raise SystemExit(main())
-    except Exception as exc:
-        print(
-            json.dumps(
-                {"ok": False, "code": "ERROR", "error": str(exc)},
-                ensure_ascii=False,
-            )
-        )
-        raise SystemExit(1)
+    raise SystemExit(run_cli(_dispatch))

@@ -13,32 +13,14 @@
 
 ## 提交任务
 
-URL 或磁力链接：
+URL、磁力链接或本地种子文件：
 
 ```bash
 python3 "${HERMES_SKILL_DIR}/scripts/downloader.py" \
-  submit-url \
-  --source '<url-or-magnet>' \
+  submit \
+  --source '<url-magnet-or-torrent-file>' \
   --category '<media_category>'
 ```
-
-本地种子文件：
-
-```bash
-python3 "${HERMES_SKILL_DIR}/scripts/downloader.py" \
-  submit-file \
-  --file '<torrent-file>' \
-  --category '<media_category>'
-```
-
-从 RSS 或资源搜索订阅提交时，在对应命令末尾追加：
-
-```bash
-  --subscription-id '<item.subscription_id>' \
-  --item-id '<item.item_id>'
-```
-
-普通下载不传这两个参数。
 
 必须从结果中取得唯一 `task_id`。无法确认唯一任务 ID 时立即停止。
 
@@ -67,7 +49,7 @@ python3 "${HERMES_SKILL_DIR}/scripts/downloader.py" \
   --item-id '<item-id>'
 ```
 
-同一 TMDB 剧集的多季资源使用 `track --manifest '<manifest.json>'`，省略 `--season` 和 `--episode`；RSS、搜索订阅任务也可追加该参数。提交后先用 `files` 取得挂载路径，由 Agent 核对全部待入库视频并确认季集映射，manifest 格式见 `scrape-sop.md`。登记时不要求视频已下载完成，但所有 `source` 必须属于该下载任务。
+同一 TMDB 剧集的多季资源使用 `track --manifest '<manifest.json>'`，省略 `--season` 和 `--episode`；RSS、搜索订阅任务也可追加该参数。由 Agent 核对全部待入库视频并确认季集映射，manifest 格式见 `scrape-sop.md`。登记时不要求视频已下载完成，但所有 `source` 必须属于该下载任务。
 
 队列保存 manifest 内容及其 `seasons`，完成项会携带同一映射；Agent 将其写入 manifest 文件后批量入库。显式重新 `track` 可重新触发未确认入库的任务处理。
 
@@ -91,17 +73,13 @@ python3 "${HERMES_SKILL_DIR}/scripts/downloader.py" delete \
 python3 "${HERMES_SKILL_DIR}/scripts/downloader.py" \
   list \
   --filter active \
-  --sort added_on \
-  --reverse \
   --limit 100 \
   --offset 0
 ```
 
 默认每次最多读取 100 个任务；需要下一页时使用返回的 `next_offset`。
 
-RSS 条目的 `download_tag` 可通过 `--tag` 查询对应任务。
-
-按任务名称查找时，在同一条 `list` 命令追加 `--name '<keyword>'`；默认只请求当前一页。确需全库搜索时再追加 `--scan-all`，脚本会沿用状态、分类和标签过滤并逐页扫描。
+按任务名称查找时，在同一条 `list` 命令追加 `--name '<keyword>'`。
 
 ### 查询任务状态
 
@@ -132,7 +110,7 @@ python3 "${HERMES_SKILL_DIR}/scripts/downloader.py" \
 
 ## 路径映射
 
-下载器返回的 `save_path` 与 `content_path` 只代表下载器视角，不得用于刮削。传给 `scrape-sop.md` 的 `--source` 或 manifest `source` 只能取脚本已经映射好的挂载路径：任务查询的 `mounted_content_path`、文件查询的 `mounted_path`、下载状态检查 Cron 完成项的 `mounted_content_path` 或 `manifest[].source`。该字段为空或对应路径不存在时，停止并询问用户。
+传给 `scrape-sop.md` 的 `--source` 或 manifest `source` 只能取脚本已经映射好的挂载路径：任务查询的 `mounted_content_path`、文件查询的 `mounted_path`、下载状态检查 Cron 完成项的 `mounted_content_path` 或 `manifest[].source`。该字段为空或对应路径不存在时，停止并询问用户。
 
 ## 下载状态检查 Cron
 

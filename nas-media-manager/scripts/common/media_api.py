@@ -7,42 +7,33 @@ from common.config import Config
 
 
 class TmdbClient:
-    API_ROOT = "https://api.themoviedb.org/3/"
-    IMAGE_ROOT = "https://image.tmdb.org/t/p/original"
-    API_TIMEOUT = 30
-    IMAGE_TIMEOUT = 45
-
-    @classmethod
-    def get(cls, endpoint: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
-        credential = Config.env("NAS_METADATA_API_KEY", required=True)
-        assert credential is not None
-
+    @staticmethod
+    def get(endpoint: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+        credential = Config.env("NAS_METADATA_API_KEY", required=True) or ""
         headers = {"Accept": "application/json", "User-Agent": Config.USER_AGENT}
-        query = dict(params or {})
-        if len(credential) == 32 and all(c in "0123456789abcdefABCDEF" for c in credential):
+        query = {key: value for key, value in (params or {}).items() if value is not None}
+
+        if len(credential) == 32 and all(
+            char in "0123456789abcdefABCDEF" for char in credential
+        ):
             query["api_key"] = credential
         else:
             headers["Authorization"] = f"Bearer {credential}"
 
-        url = cls.API_ROOT + endpoint.lstrip("/")
-        filtered = {key: value for key, value in query.items() if value is not None}
-        if filtered:
-            url += "?" + urllib.parse.urlencode(filtered)
+        url = "https://api.themoviedb.org/3/" + endpoint.lstrip("/")
+        if query:
+            url += "?" + urllib.parse.urlencode(query)
 
         request = urllib.request.Request(url, headers=headers)
-        with urllib.request.urlopen(request, timeout=cls.API_TIMEOUT) as response:
-            data = json.loads(response.read().decode("utf-8"))
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return json.loads(response.read().decode("utf-8"))
 
-        if not isinstance(data, dict):
-            raise TypeError("TMDB response is not an object")
-        return data
+    @staticmethod
+    def image_url(image_path: str) -> str:
+        return "https://image.tmdb.org/t/p/original" + image_path
 
-    @classmethod
-    def image_url(cls, image_path: str) -> str:
-        return cls.IMAGE_ROOT + image_path
-
-    @classmethod
-    def fetch_image(cls, url: str) -> bytes:
+    @staticmethod
+    def fetch_image(url: str) -> bytes:
         request = urllib.request.Request(url, headers={"User-Agent": Config.USER_AGENT})
-        with urllib.request.urlopen(request, timeout=cls.IMAGE_TIMEOUT) as response:
+        with urllib.request.urlopen(request, timeout=45) as response:
             return response.read()

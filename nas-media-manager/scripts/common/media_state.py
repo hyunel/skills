@@ -1,5 +1,4 @@
 import datetime
-import hashlib
 import json
 import os
 import pathlib
@@ -26,18 +25,13 @@ class TvManifest:
         seen: set[tuple[int, int]] = set()
 
         for index, row in enumerate(rows, 1):
-            if not isinstance(row, dict):
-                raise ValueError(f"Manifest item {index} must be an object")
-
             source, season, episode = row.get("source"), row.get("season"), row.get("episode")
             if not isinstance(source, str) or not source:
                 raise ValueError(f"Manifest item {index} is missing source")
             if (
-                not isinstance(season, int)
-                or isinstance(season, bool)
+                type(season) is not int
                 or season < 0
-                or not isinstance(episode, int)
-                or isinstance(episode, bool)
+                or type(episode) is not int
                 or episode < 1
             ):
                 raise ValueError(f"Manifest item {index} has an invalid season or episode")
@@ -70,15 +64,15 @@ class TvManifest:
 class MediaState:
     VERSION = 3
     TERMINAL_ITEMS = frozenset({"historical", "handled"})
-    NON_TRACKABLE_STATUSES = frozenset({"handled", "skipped"})
-    RESETTABLE_ITEM_STATUSES = frozenset({"submitted", "downloading", "complete", "error"})
+    SETTLED_DOWNLOADS = frozenset({"dispatched", "handled", "error"})
     _DOWNLOAD_TO_ITEM_STATUS = {
+        "dispatched": "complete",
         "handled": "complete",
         "complete": "complete",
         "error": "error",
     }
 
-    def __init__(self, data: dict[str, Any]):
+    def __init__(self, data: dict[str, Any]) -> None:
         self.data = data
         self.subscriptions: dict[str, dict[str, Any]] = data["subscriptions"]
         self.downloads: dict[str, dict[str, Any]] = data["downloads"]
@@ -123,12 +117,8 @@ class MediaState:
                     if resolved.exists()
                     else {"version": cls.VERSION, "subscriptions": {}, "downloads": {}}
                 )
-                if not isinstance(data, dict) or data.get("version") != cls.VERSION:
-                    raise ValueError("Media state registry format is not supported")
-                if not isinstance(data.get("subscriptions"), dict) or not isinstance(
-                    data.get("downloads"), dict
-                ):
-                    raise ValueError("Media state registry is invalid")
+                if data.get("version") != cls.VERSION:
+                    raise ValueError("Unsupported media state version")
 
                 yield cls(data)
 
@@ -140,49 +130,32 @@ class MediaState:
                     fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
     def get_subscription(self, subscription_id: str) -> dict[str, Any]:
-        subscription = self.subscriptions.get(subscription_id)
-        if subscription is None:
+        if subscription_id not in self.subscriptions:
             raise KeyError(f"Unknown subscription: {subscription_id}")
-        return subscription
+        return self.subscriptions[subscription_id]
 
     def get_item(self, subscription_id: str, item_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
         subscription = self.get_subscription(subscription_id)
-        item = subscription["items"].get(item_id)
-        if item is None:
+        if item_id not in subscription["items"]:
             raise KeyError(f"Unknown subscription item: {item_id}")
-        return subscription, item
+        return subscription, subscription["items"][item_id]
 
     def find_download(
         self,
         subscription_id: str | None,
         item_id: str | None,
-        task_id: str | None = None,
     ) -> str | None:
-        matches = [
-            key
-            for key, record in self.downloads.items()
-            if (task_id is not None and key == task_id)
-            or (
-                subscription_id
-                and record.get("subscription_id") == subscription_id
+        if not subscription_id or not item_id:
+            return None
+        return next(
+            (
+                key
+                for key, record in self.downloads.items()
+                if record.get("subscription_id") == subscription_id
                 and record.get("item_id") == item_id
-            )
-        ]
-        if len(matches) > 1:
-            raise RuntimeError("Subscription item has multiple tracked downloads")
-        return matches[0] if matches else None
-
-    @staticmethod
-    def item_tag(subscription: dict[str, Any], item_id: str) -> str:
-        item = subscription["items"][item_id]
-        if subscription["mode"] == "search":
-            return Config.media_tag(
-                f"nas-media.tmdb-{subscription['tmdb_id']}."
-                f"s{item['season']:02d}e{item['episode']:02d}"
-            )
-
-        owner = hashlib.sha256(subscription["id"].encode("utf-8")).hexdigest()[:12]
-        return Config.media_tag(f"nas-media.rss-{owner}.{item_id}")
+            ),
+            None,
+        )
 
     @staticmethod
     def item_context(subscription: dict[str, Any], item_id: str) -> dict[str, Any]:
@@ -210,6 +183,9 @@ class MediaState:
             return
 
         item = subscription["items"][item_id]
+        if item.get("status") == "handled" and download.get("status") == "handled":
+            return
+
         if subscription["mode"] == "rss" and download.get("manifest"):
             item.update(TvManifest.context(download["manifest"]))
 
@@ -230,7 +206,7 @@ class MediaState:
         item_id = download.get("item_id")
         if subscription and item_id in subscription["items"]:
             item = subscription["items"][item_id]
-            if item.get("status") in self.RESETTABLE_ITEM_STATUSES:
+            if item.get("status") in {"downloading", "complete", "error"}:
                 item["status"] = "pending"
                 item.pop("error", None)
                 if subscription["mode"] == "rss":
@@ -246,7 +222,6 @@ class MediaState:
 
         subscription = self.subscriptions.pop(subscription_id)
         timestamp = self.now()
-
         for download in self.downloads.values():
             if download.get("subscription_id") == subscription_id:
                 download.pop("subscription_id", None)

@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
 import argparse
-import json
 import os
 import pathlib
 import stat
-import sys
 import uuid
+from collections.abc import Callable
 from typing import Any
 from xml.dom import minidom
 
+from common.cli import run_cli
 from common.config import Config
 from common.media_api import TmdbClient
 from common.media_state import MediaState, TvManifest
 
 
 class NfoBuilder:
-    def __init__(self, root_tag: str, language: str = ""):
+    def __init__(self, root_tag: str, language: str = "") -> None:
         self.language = language
         self.doc = minidom.Document()
         self.root = self.doc.createElement(root_tag)
@@ -31,8 +31,8 @@ class NfoBuilder:
         target = parent or self.root
         node = self.doc.createElement(tag)
 
-        for key, attribute_value in (attributes or {}).items():
-            node.setAttribute(key, str(attribute_value))
+        for key, attr_value in (attributes or {}).items():
+            node.setAttribute(key, str(attr_value))
 
         if value is not None and value != "":
             node.appendChild(self.doc.createTextNode(str(value)))
@@ -43,46 +43,48 @@ class NfoBuilder:
     def _cdata(self, tag: str, value: Any) -> None:
         node = self.doc.createElement(tag)
         text = str(value or "")
-
-        if "]]>" in text:
-            node.appendChild(self.doc.createTextNode(text))
-        else:
-            node.appendChild(self.doc.createCDATASection(text))
-
+        node.appendChild(
+            self.doc.createTextNode(text)
+            if "]]>" in text
+            else self.doc.createCDATASection(text)
+        )
         self.root.appendChild(node)
 
     @staticmethod
     def _credits(metadata: dict[str, Any], kind: str) -> list[dict[str, Any]]:
-        people: list[Any] = []
-        if kind == "cast":
-            people.extend(metadata.get("guest_stars") or [])
-        else:
-            people.extend(metadata.get("crew") or [])
-
+        people: list[dict[str, Any]] = list(
+            metadata.get("guest_stars" if kind == "cast" else "crew") or []
+        )
         for key in ("credits", "aggregate_credits"):
-            container = metadata.get(key)
-            if isinstance(container, dict):
+            if container := metadata.get(key):
                 people.extend(container.get(kind) or [])
 
         result: list[dict[str, Any]] = []
         seen: set[Any] = set()
-
         for person in people:
-            if not isinstance(person, dict):
-                continue
             key = person.get("id") or person.get("name")
-            if not key or key in seen:
-                continue
-            seen.add(key)
-            result.append(person)
-
+            if key and key not in seen:
+                seen.add(key)
+                result.append(person)
         return result
+
+    @staticmethod
+    def _actor_role(actor: dict[str, Any]) -> str | None:
+        if actor.get("character"):
+            return str(actor["character"])
+
+        roles: list[str] = []
+        for entry in actor.get("roles") or []:
+            for credit in entry if isinstance(entry, list) else (entry,):
+                character = credit.get("character")
+                if character and str(character) not in roles:
+                    roles.append(str(character))
+        return " / ".join(roles) or None
 
     def _add_people(self, metadata: dict[str, Any], include_actor_role: bool = True) -> None:
         for person in self._credits(metadata, "crew"):
-            jobs = person.get("jobs") or []
             is_director = person.get("job") == "Director" or any(
-                isinstance(job, dict) and job.get("job") == "Director" for job in jobs
+                job.get("job") == "Director" for job in person.get("jobs") or []
             )
             if is_director:
                 self._text(
@@ -97,18 +99,7 @@ class NfoBuilder:
             self._text("type", "Actor", actor_node)
 
             if include_actor_role:
-                role = actor.get("character")
-                if not role:
-                    roles: list[str] = []
-                    for item in actor.get("roles") or []:
-                        for credit in item if isinstance(item, list) else (item,):
-                            if not isinstance(credit, dict):
-                                continue
-                            character = credit.get("character")
-                            if character and character not in roles:
-                                roles.append(str(character))
-                    role = " / ".join(roles)
-                self._text("role", role, actor_node)
+                self._text("role", self._actor_role(actor), actor_node)
 
             actor_id = actor.get("id")
             self._text("tmdbid", actor_id if actor_id is not None else "", actor_node)
@@ -130,26 +121,34 @@ class NfoBuilder:
         if tmdb_id is not None:
             self._text("tmdbid", tmdb_id)
             tmdb_uniqueid = self._text(
-                "uniqueid",
-                tmdb_id,
-                attributes={"type": "tmdb", "default": "true"},
+                "uniqueid", tmdb_id, attributes={"type": "tmdb", "default": "true"}
             )
 
-        tvdb_id = external_ids.get("tvdb_id")
-        if tvdb_id:
+        if tvdb_id := external_ids.get("tvdb_id"):
             self._text("tvdbid", tvdb_id)
             self._text("uniqueid", tvdb_id, attributes={"type": "tvdb"})
 
-        imdb_id = external_ids.get("imdb_id")
-        if imdb_id:
+        if imdb_id := external_ids.get("imdb_id"):
             self._text("imdbid", imdb_id)
-            self._text(
-                "uniqueid",
-                imdb_id,
-                attributes={"type": "imdb", "default": "true"},
-            )
+            self._text("uniqueid", imdb_id, attributes={"type": "imdb", "default": "true"})
             if tmdb_uniqueid is not None:
                 tmdb_uniqueid.setAttribute("default", "false")
+
+    @staticmethod
+    def _pick_rating(
+        items: list[dict[str, Any]],
+        preferred_regions: list[str],
+        extract: Callable[[dict[str, Any]], str | None],
+    ) -> str | None:
+        for region in preferred_regions:
+            for item in items:
+                if item.get("iso_3166_1") == region:
+                    if rating := extract(item):
+                        return rating
+        for item in items:
+            if rating := extract(item):
+                return rating
+        return None
 
     def _content_rating(self, metadata: dict[str, Any]) -> str | None:
         parts = str(self.language or "").replace("_", "-").split("-", 1)
@@ -157,28 +156,27 @@ class NfoBuilder:
         preferred_regions = [region for region in (language_region, "US") if region]
 
         tv_ratings = (metadata.get("content_ratings") or {}).get("results") or []
-        for region in preferred_regions:
-            for item in tv_ratings:
-                if item.get("iso_3166_1") == region and item.get("rating"):
-                    return str(item["rating"])
-        for item in tv_ratings:
-            if item.get("rating"):
-                return str(item["rating"])
+        rating = self._pick_rating(
+            tv_ratings,
+            preferred_regions,
+            lambda item: str(item["rating"]) if item.get("rating") else None,
+        )
+        if rating:
+            return rating
 
         movie_ratings = (metadata.get("release_dates") or {}).get("results") or []
-        for region in preferred_regions:
-            for item in movie_ratings:
-                if item.get("iso_3166_1") != region:
-                    continue
-                for release in item.get("release_dates") or []:
-                    if release.get("certification"):
-                        return str(release["certification"])
-        for item in movie_ratings:
-            for release in item.get("release_dates") or []:
-                if release.get("certification"):
-                    return str(release["certification"])
-
-        return None
+        return self._pick_rating(
+            movie_ratings,
+            preferred_regions,
+            lambda item: next(
+                (
+                    str(release["certification"])
+                    for release in item.get("release_dates") or []
+                    if release.get("certification")
+                ),
+                None,
+            ),
+        )
 
     def _add_common(self, metadata: dict[str, Any]) -> None:
         self._add_ids(metadata)
@@ -194,12 +192,12 @@ class NfoBuilder:
             self._text("mpaa", rating)
 
         for company in metadata.get("production_companies") or []:
-            if isinstance(company, dict) and company.get("name"):
-                self._text("studio", company["name"])
+            if name := company.get("name"):
+                self._text("studio", name)
 
         for country in metadata.get("production_countries") or []:
-            if isinstance(country, dict) and country.get("name"):
-                self._text("country", country["name"])
+            if name := country.get("name"):
+                self._text("country", name)
 
         runtime = metadata.get("runtime") or next(
             (value for value in metadata.get("episode_run_time") or [] if value),
@@ -262,9 +260,7 @@ class NfoBuilder:
 
         if episode_id is not None:
             nfo._text(
-                "uniqueid",
-                episode_id,
-                attributes={"type": "tmdb", "default": "true"},
+                "uniqueid", episode_id, attributes={"type": "tmdb", "default": "true"}
             )
             nfo._text("tmdbid", episode_id)
 
@@ -281,26 +277,24 @@ class NfoBuilder:
 
 
 class MediaIngestor:
-    TV_PATH_TEMPLATE = (
-        "{title} ({year})/Season {season}/"
-        "{title} - S{season:02d}E{episode:02d}{ext}"
-    )
-    MOVIE_PATH_TEMPLATE = "{title} ({year})/{title} ({year}){ext}"
-
     @staticmethod
     def project_view(kind: str, row: dict[str, Any]) -> dict[str, Any]:
         release_date = row.get("first_air_date" if kind == "tv" else "release_date")
-        return {
+        view: dict[str, Any] = {
             "kind": kind,
             "id": row.get("id"),
             "title": row.get("name" if kind == "tv" else "title"),
             "original_title": row.get("original_name" if kind == "tv" else "original_title"),
-            "release_date": release_date,
-            "year": str(release_date)[:4] if release_date else None,
-            "original_language": row.get("original_language"),
             "genre_ids": row.get("genre_ids", []),
-            "overview": row.get("overview"),
         }
+        if release_date:
+            view["release_date"] = release_date
+            view["year"] = str(release_date)[:4]
+        if lang := row.get("original_language"):
+            view["original_language"] = lang
+        if overview := row.get("overview"):
+            view["overview"] = overview
+        return view
 
     def search(
         self,
@@ -309,10 +303,8 @@ class MediaIngestor:
         language: str,
         year: int | None = None,
     ) -> list[dict[str, Any]]:
-        kinds = [kind] if kind else ["tv", "movie"]
         results: list[dict[str, Any]] = []
-
-        for search_kind in kinds:
+        for search_kind in [kind] if kind else ["tv", "movie"]:
             params: dict[str, Any] = {
                 "query": query,
                 "language": language,
@@ -325,7 +317,6 @@ class MediaIngestor:
             results.extend(
                 self.project_view(search_kind, row) for row in data.get("results", [])
             )
-
         return results
 
     def lookup(self, kind: str, tmdb_id: int, language: str) -> dict[str, Any]:
@@ -334,14 +325,32 @@ class MediaIngestor:
 
         row = TmdbClient.get(f"{kind}/{tmdb_id}", {"language": language})
         row["genre_ids"] = [
-            genre.get("id")
-            for genre in row.get("genres", [])
-            if isinstance(genre, dict) and genre.get("id") is not None
+            genre["id"] for genre in row.get("genres", []) if genre.get("id") is not None
         ]
         return self.project_view(kind, row)
 
     @staticmethod
+    def _is_same_link(
+        source: pathlib.Path,
+        dest: pathlib.Path,
+        method: str,
+        symlink_target: str | None,
+    ) -> bool:
+        if method == "symlink":
+            return dest.is_symlink() and os.readlink(dest) == symlink_target
+
+        try:
+            dest_lstat = os.lstat(dest)
+        except FileNotFoundError:
+            return False
+        if not stat.S_ISREG(dest_lstat.st_mode):
+            return False
+        source_stat = os.stat(source)
+        return source_stat.st_dev == dest_lstat.st_dev and source_stat.st_ino == dest_lstat.st_ino
+
+    @classmethod
     def link_media(
+        cls,
         source: pathlib.Path,
         dest: pathlib.Path,
         method: str,
@@ -358,38 +367,24 @@ class MediaIngestor:
         destination_exists = dest.exists() or dest.is_symlink()
 
         if destination_exists:
-            if method == "hardlink":
-                try:
-                    dest_lstat = os.lstat(dest)
-                except FileNotFoundError:
-                    dest_lstat = None
-                if dest_lstat is not None and stat.S_ISREG(dest_lstat.st_mode):
-                    source_stat = os.stat(source)
-                    if (
-                        source_stat.st_dev == dest_lstat.st_dev
-                        and source_stat.st_ino == dest_lstat.st_ino
-                    ):
-                        return False
-            else:
-                if dest.is_symlink() and os.readlink(dest) == symlink_target:
-                    return False
-
+            if cls._is_same_link(source, dest, method, symlink_target):
+                return False
             if not overwrite:
                 raise FileExistsError(dest)
 
-        if not destination_exists:
+        def create_link(target: pathlib.Path) -> None:
             if method == "hardlink":
-                os.link(source, dest)
+                os.link(source, target)
             else:
-                os.symlink(symlink_target, dest)
+                os.symlink(symlink_target or "", target)
+
+        if not destination_exists:
+            create_link(dest)
             return True
 
         temporary = dest.parent / f".{dest.name}.{uuid.uuid4().hex}.tmp"
         try:
-            if method == "hardlink":
-                os.link(source, temporary)
-            else:
-                os.symlink(symlink_target, temporary)
+            create_link(temporary)
             os.replace(temporary, dest)
             return True
         finally:
@@ -414,10 +409,9 @@ class MediaIngestor:
             created.append(str(dest))
 
         for path, data in files:
-            if path.exists() or path.is_symlink():
-                continue
-            MediaState.atomic_write(path, data)
-            created.append(str(path))
+            if not (path.exists() or path.is_symlink()):
+                MediaState.atomic_write(path, data)
+                created.append(str(path))
 
         cache = image_cache if image_cache is not None else {}
         for path, url in images:
@@ -433,54 +427,27 @@ class MediaIngestor:
         return created
 
     @staticmethod
-    def _render_destination(
-        media_root: pathlib.Path,
-        template: str,
-        values: dict[str, Any],
-        min_depth: int,
-    ) -> pathlib.Path:
-        for field in ("title", "original_title"):
-            if f"{{{field}}}" not in template:
-                continue
-            value = values.get(field)
-            if not isinstance(value, str) or not value:
-                raise ValueError(f"TMDB metadata is missing {field}")
-            if "/" in value or "\x00" in value or value in {".", ".."}:
-                raise ValueError(
-                    f"TMDB {field} contains illegal path characters: {value!r}"
-                )
-
-        if "{year}" in template and not values.get("year"):
-            raise ValueError("TMDB metadata is missing release year required by path template")
-
-        relative = pathlib.PurePosixPath(template.format(**values))
-        if relative.is_absolute() or ".." in relative.parts or len(relative.parts) < min_depth:
-            raise ValueError(
-                f"Destination path template resolves outside category root: {relative}"
-            )
-        return media_root.joinpath(*relative.parts)
+    def _validate_title_and_year(title: Any, year: str) -> tuple[str, str]:
+        if not isinstance(title, str) or not title:
+            raise ValueError("TMDB metadata is missing title")
+        if "/" in title or "\x00" in title or title in {".", ".."}:
+            raise ValueError(f"TMDB title contains illegal path characters: {title!r}")
+        if not year:
+            raise ValueError("TMDB metadata is missing release year")
+        return title, year
 
     @staticmethod
     def _artwork_paths(
         directory: pathlib.Path, metadata: dict[str, Any]
     ) -> list[tuple[pathlib.Path, str]]:
-        images: list[tuple[pathlib.Path, str]] = []
-        for filename, field in (("poster.jpg", "poster_path"), ("fanart.jpg", "backdrop_path")):
-            image_path = metadata.get(field)
-            if image_path:
-                images.append((directory / filename, TmdbClient.image_url(image_path)))
-        return images
+        return [
+            (directory / filename, TmdbClient.image_url(image_path))
+            for filename, field in (("poster.jpg", "poster_path"), ("fanart.jpg", "backdrop_path"))
+            if (image_path := metadata.get(field))
+        ]
 
-    def ingest(self, args: argparse.Namespace) -> dict[str, Any]:
-        if args.tmdb_id < 1:
-            raise ValueError("tmdb-id must be positive")
-        if args.kind == "tv":
-            return self._ingest_tv(args)
-        if args.season is not None or args.episode is not None or args.manifest:
-            raise ValueError("Movie ingest does not accept manifest, season, or episode")
-        return self._ingest_movie(args)
-
-    def _ingest_tv(self, args: argparse.Namespace) -> dict[str, Any]:
+    @staticmethod
+    def _resolve_tv_items(args: argparse.Namespace) -> list[dict[str, Any]]:
         if args.source and args.manifest:
             raise ValueError("TV ingest accepts source or manifest, not both")
 
@@ -495,7 +462,6 @@ class MediaIngestor:
                 raise ValueError("season must be >= 0 and episode must be >= 1")
             raw_items = [{"source": args.source, "season": args.season, "episode": args.episode}]
 
-        media_root = pathlib.Path(Config.category_dir(Config.MEDIA_LIBRARY_ROOT, args.category))
         if args.link_method == "symlink":
             if len(raw_items) > 1 and args.symlink_target:
                 raise ValueError("Multi-file manifests require a symlink_target for each item")
@@ -508,28 +474,30 @@ class MediaIngestor:
             if not source_path.is_file():
                 raise FileNotFoundError(source_path)
             items.append({**item, "source_path": source_path})
+        return items
 
+    @staticmethod
+    def _fetch_tv_metadata(
+        tmdb_id: int,
+        items: list[dict[str, Any]],
+        language: str,
+    ) -> tuple[dict[str, Any], dict[int, dict[str, Any]], dict[int, dict[Any, dict[str, Any]]]]:
         series = TmdbClient.get(
-            f"tv/{args.tmdb_id}",
+            f"tv/{tmdb_id}",
             {
-                "language": args.language,
+                "language": language,
                 "append_to_response": "aggregate_credits,external_ids,content_ratings",
             },
         )
         seasons = {
-            season_number: TmdbClient.get(
-                f"tv/{args.tmdb_id}/season/{season_number}",
-                {"language": args.language},
-            )
-            for season_number in sorted({item["season"] for item in items})
+            number: TmdbClient.get(f"tv/{tmdb_id}/season/{number}", {"language": language})
+            for number in sorted({item["season"] for item in items})
         }
         episode_indexes = {
-            season_number: {
-                row.get("episode_number"): row
-                for row in season.get("episodes", [])
-                if isinstance(row, dict)
+            number: {
+                row.get("episode_number"): row for row in season.get("episodes", [])
             }
-            for season_number, season in seasons.items()
+            for number, season in seasons.items()
         }
 
         for item in items:
@@ -537,10 +505,30 @@ class MediaIngestor:
                 raise LookupError(
                     f"Episode S{item['season']:02d}E{item['episode']:02d} is not in TMDB metadata"
                 )
+        return series, seasons, episode_indexes
 
-        title = series.get("name")
-        original_title = series.get("original_name")
-        year = str(series.get("first_air_date") or "")[:4]
+    def ingest(self, args: argparse.Namespace) -> dict[str, Any]:
+        if args.tmdb_id < 1:
+            raise ValueError("tmdb-id must be positive")
+        if args.kind == "tv":
+            return self._ingest_tv(args)
+        if args.season is not None or args.episode is not None or args.manifest:
+            raise ValueError("Movie ingest does not accept manifest, season, or episode")
+        return self._ingest_movie(args)
+
+    def _ingest_tv(self, args: argparse.Namespace) -> dict[str, Any]:
+        items = self._resolve_tv_items(args)
+        media_root = pathlib.Path(
+            Config.category_dir("NAS_MEDIA_LIBRARY_ROOT", args.category)
+        )
+        series, seasons, episode_indexes = self._fetch_tv_metadata(
+            args.tmdb_id, items, args.language
+        )
+
+        title, year = self._validate_title_and_year(
+            series.get("name"), str(series.get("first_air_date") or "")[:4]
+        )
+        show_dir = media_root / f"{title} ({year})"
         show_nfo = NfoBuilder.tvshow(series, args.language)
         season_nfos = {number: NfoBuilder.season(data) for number, data in seasons.items()}
         image_cache: dict[str, bytes] = {}
@@ -553,27 +541,13 @@ class MediaIngestor:
             season = seasons[season_number]
             episode = episode_indexes[season_number][episode_number]
 
-            dest = self._render_destination(
-                media_root,
-                args.tv_path_template,
-                {
-                    "title": title,
-                    "original_title": original_title,
-                    "year": year,
-                    "season": season_number,
-                    "episode": episode_number,
-                    "ext": source.suffix,
-                },
-                min_depth=3,
-            )
-            season_dir = dest.parent
-            show_dir = season_dir.parent
+            season_dir = show_dir / f"Season {season_number}"
+            dest = season_dir / f"{title} - S{season_number:02d}E{episode_number:02d}{source.suffix}"
             nfo_path = (
                 dest.with_suffix(".nfo")
                 if source.suffix
                 else dest.with_name(dest.name + ".nfo")
             )
-
             files = [
                 (show_dir / "tvshow.nfo", show_nfo),
                 (season_dir / "season.nfo", season_nfos[season_number]),
@@ -608,26 +582,16 @@ class MediaIngestor:
             )
 
         if len(results) == 1:
-            return {
-                **results[0],
-                "title": title,
-                "original_title": original_title,
-                "year": year,
-            }
-
-        return {
-            "count": len(results),
-            "items": results,
-            "title": title,
-            "original_title": original_title,
-            "year": year,
-        }
+            return {"title": title, "year": year, **results[0]}
+        return {"title": title, "year": year, "items": results}
 
     def _ingest_movie(self, args: argparse.Namespace) -> dict[str, Any]:
         if not args.source:
             raise ValueError("Movie ingest requires source")
 
-        media_root = pathlib.Path(Config.category_dir(Config.MEDIA_LIBRARY_ROOT, args.category))
+        media_root = pathlib.Path(
+            Config.category_dir("NAS_MEDIA_LIBRARY_ROOT", args.category)
+        )
         source = pathlib.Path(args.source).expanduser().resolve()
         if not source.is_file():
             raise FileNotFoundError(source)
@@ -639,27 +603,15 @@ class MediaIngestor:
                 "append_to_response": "credits,external_ids,release_dates",
             },
         )
-        title = movie.get("title")
-        original_title = movie.get("original_title")
-        year = str(movie.get("release_date") or "")[:4]
-
-        dest = self._render_destination(
-            media_root,
-            args.movie_path_template,
-            {
-                "title": title,
-                "original_title": original_title,
-                "year": year,
-                "ext": source.suffix,
-            },
-            min_depth=2,
+        title, year = self._validate_title_and_year(
+            movie.get("title"), str(movie.get("release_date") or "")[:4]
         )
+        dest = media_root / f"{title} ({year})" / f"{title} ({year}){source.suffix}"
         nfo_path = (
             dest.with_suffix(".nfo")
             if source.suffix
             else dest.with_name(dest.name + ".nfo")
         )
-
         created = self._apply_bundle(
             source,
             dest,
@@ -670,96 +622,60 @@ class MediaIngestor:
             overwrite_destination=args.overwrite,
         )
         return {
+            "title": title,
+            "year": year,
             "destination": str(dest),
             "created": created,
-            "title": title,
-            "original_title": original_title,
-            "year": year,
         }
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description="Search metadata and ingest media")
-    sub = ap.add_subparsers(dest="command", required=True)
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Search metadata and ingest media")
+    commands = parser.add_subparsers(dest="command", required=True)
 
-    p = sub.add_parser("search")
-    p.add_argument("--kind", choices=["tv", "movie"])
-    p.add_argument("--query", required=True)
-    p.add_argument("--language", default="zh-CN")
-    p.add_argument("--year", type=int)
+    search = commands.add_parser("search")
+    search.add_argument("--kind", choices=["tv", "movie"])
+    search.add_argument("--query", required=True)
+    search.add_argument("--language", default="zh-CN")
+    search.add_argument("--year", type=int)
 
-    p = sub.add_parser("lookup")
-    p.add_argument("--kind", choices=["tv", "movie"], required=True)
-    p.add_argument("--tmdb-id", required=True, type=int)
-    p.add_argument("--language", default="zh-CN")
+    lookup = commands.add_parser("lookup")
+    lookup.add_argument("--kind", choices=["tv", "movie"], required=True)
+    lookup.add_argument("--tmdb-id", required=True, type=int)
+    lookup.add_argument("--language", default="zh-CN")
 
-    p = sub.add_parser("ingest")
-    p.add_argument("--kind", choices=["tv", "movie"], required=True)
-    p.add_argument("--source")
-    p.add_argument("--manifest", help="JSON array of TV source, season, and episode items")
-    p.add_argument("--category", required=True, type=Config.media_category)
-    p.add_argument("--tmdb-id", required=True, type=int)
-    p.add_argument("--season", type=int)
-    p.add_argument("--episode", type=int)
-    p.add_argument("--link-method", required=True, choices=["hardlink", "symlink"])
-    p.add_argument("--symlink-target")
-    p.add_argument(
-        "--tv-path-template",
-        default=MediaIngestor.TV_PATH_TEMPLATE,
-        help="Relative TV destination path template, including the media filename",
-    )
-    p.add_argument(
-        "--movie-path-template",
-        default=MediaIngestor.MOVIE_PATH_TEMPLATE,
-        help="Relative movie destination path template, including the media filename",
-    )
-    p.add_argument("--language", default="zh-CN")
-    p.add_argument(
-        "--overwrite",
-        action="store_true",
-        help="Replace an existing transferred media file or link",
-    )
+    ingest = commands.add_parser("ingest")
+    ingest.add_argument("--kind", choices=["tv", "movie"], required=True)
+    ingest.add_argument("--source")
+    ingest.add_argument("--manifest")
+    ingest.add_argument("--category", required=True, type=Config.media_category)
+    ingest.add_argument("--tmdb-id", required=True, type=int)
+    ingest.add_argument("--season", type=int)
+    ingest.add_argument("--episode", type=int)
+    ingest.add_argument("--link-method", required=True, choices=["hardlink", "symlink"])
+    ingest.add_argument("--symlink-target")
+    ingest.add_argument("--language", default="zh-CN")
+    ingest.add_argument("--overwrite", action="store_true")
 
-    args = ap.parse_args()
+    return parser
+
+
+def _dispatch() -> tuple[str, dict[str, Any]]:
+    args = _build_parser().parse_args()
     ingestor = MediaIngestor()
 
     if args.command == "search":
-        code = "SEARCH_OK"
-        message = "Search complete"
-        result = {"results": ingestor.search(args.kind, args.query, args.language, args.year)}
-    elif args.command == "lookup":
-        code = "LOOKUP_OK"
-        message = "Lookup complete"
-        result = {"project": ingestor.lookup(args.kind, args.tmdb_id, args.language)}
-    else:
-        code = "INGEST_OK"
-        message = "Ingest complete"
-        result = ingestor.ingest(args)
-
-    print(
-        json.dumps(
-            {"ok": True, "code": code, "message": message, **result},
-            ensure_ascii=False,
-            indent=2,
+        return (
+            "Search complete",
+            {"results": ingestor.search(args.kind, args.query, args.language, args.year)},
         )
-    )
-    return 0
+    if args.command == "lookup":
+        return (
+            "Lookup complete",
+            {"project": ingestor.lookup(args.kind, args.tmdb_id, args.language)},
+        )
+    return "Ingest complete", ingestor.ingest(args)
 
 
 if __name__ == "__main__":
-    try:
-        raise SystemExit(main())
-    except Exception as exc:
-        print(
-            json.dumps(
-                {
-                    "ok": False,
-                    "code": "ERROR",
-                    "message": str(exc),
-                    "error_type": type(exc).__name__,
-                },
-                ensure_ascii=False,
-                indent=2,
-            )
-        )
-        raise SystemExit(1)
+    raise SystemExit(run_cli(_dispatch))

@@ -14,7 +14,7 @@
 3. 按已确认项目的 `kind` 和 `media-categories.md` 确定媒体类别。
 4. 如果用户未指明 RSS 地址，则根据 `references/search-sop.md` 尝试进行一次资源搜索，再根据搜索结果询问用户订阅偏好哪个（如字幕组、编码格式等），对于有 RSS 链接的站点，优先使用 RSS 订阅。
 5. 根据已确认的 `kind` 和用户偏好创建 RSS 订阅或资源搜索订阅，用 `--preference` 记录用户偏好。
-6. 用户选择下载已有剧集时，按 `search-sop.md` 与 `download-sop.md` 直接下载入库，不经过订阅机制；下载完成后用 `downloader.py track --subscription-id --item-id` 关联对应订阅条目（历史条目只接受已完成的任务），入库后执行 `ack`。
+6. 用户选择下载已有剧集时，按 `search-sop.md` 与 `download-sop.md` 直接下载入库，不经过订阅机制；入库后如需标记对应历史条目，直接执行 `subscription.py ack`。
 7. 检查是否存在全局订阅检查 Cron，不存在则创建。
 8. 检查是否存在全局下载状态检查 Cron，不存在则创建。
 
@@ -41,7 +41,7 @@ cronjob(
 
 同时按 `download-sop.md` 检查是否存在下载状态检查 Cron，不存在则创建。两个 Cron 只在交互会话创建或更新，Cron 执行期间不管理 Cron。
 
-RSS 条目和搜索剧集使用 `subscription_id + item_id` 标识逻辑任务；脚本据此生成下载器内部 tag 防止重复提交。任务上下文保存在独立下载队列中。
+RSS 条目和搜索剧集使用 `subscription_id + item_id` 标识逻辑任务。任务上下文保存在独立下载队列中。
 
 ## RSS 订阅
 
@@ -77,7 +77,7 @@ python3 "${HERMES_SKILL_DIR}/scripts/subscription.py" add \
 
 Agent 阅读条目的原始 `entry_xml`、发布页面和订阅条件，核实资源覆盖的内容，再对照媒体库和下载器任务。合集所含单集全部已入库、已下载完成或正在下载时，执行 `skip`；不符合订阅条件的条目也执行 `skip`。历史 RSS 条目本身不代表已经下载。
 
-需要下载的资源按 `download-sop.md` 使用 `subscription_id + item_id` 提交，并立即 `track`。同一批次先核对单集与合集的重叠内容；已用 `download_tag` 提交但尚未登记的任务先恢复 `track`。合集部分内容已存在、无法只下载缺失部分，或无法确认内容范围时，保持待处理并询问用户。完成检测和入库交给下载状态检查 Cron，入库成功后执行 `ack`。
+需要下载的资源按 `download-sop.md` 提交，并立即使用 `subscription_id + item_id` 执行 `track`。同一批次先核对单集与合集的重叠内容；合集部分内容已存在、无法只下载缺失部分，或无法确认内容范围时，保持待处理并询问用户。完成检测和入库交给下载状态检查 Cron，入库成功后执行 `ack`。
 
 跳过已核实无需下载的 RSS 条目：
 
@@ -110,11 +110,11 @@ python3 "${HERMES_SKILL_DIR}/scripts/subscription.py" add \
 
 ### 处理
 
-runner 每次查询 TMDB 中所有选定季并返回全部满足以下条件的 `Script Output.search_items`：已经播出、尚未成功入库、没有对应队列项和对应下载器任务。未播出、历史、正在下载或等待入库的剧集不唤醒 Agent。
+runner 每次查询 TMDB 中所有选定季并返回全部满足以下条件的 `Script Output.search_items`：已经播出、尚未成功入库且没有对应队列项。未播出、历史、正在下载或等待入库的剧集不唤醒 Agent。
 
 每个 `search_items` 条目带上订阅记录的 `preference` 和 `media_category`；搜索时按该偏好筛选候选，偏好为空时按 `search-sop.md` 的默认判断。
 
-找到唯一合适资源后按 `download-sop.md` 使用 `subscription_id + item_id` 提交，并立即用相同字段登记：
+找到唯一合适资源后按 `download-sop.md` 提交，并立即登记：
 
 ```bash
 python3 "${HERMES_SKILL_DIR}/scripts/downloader.py" \
@@ -141,8 +141,8 @@ python3 "${HERMES_SKILL_DIR}/scripts/subscription.py" list
 查询进度：
 
 ```bash
-python3 "${HERMES_SKILL_DIR}/scripts/subscription.py" status \
-  --id '<subscription-id>' --refresh --details
+python3 "${HERMES_SKILL_DIR}/scripts/subscription.py" list \
+  --id '<subscription-id>' --refresh
 ```
 
 省略 `--id` 时查询全部订阅。

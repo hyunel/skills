@@ -5,16 +5,12 @@ import urllib.parse
 
 class Config:
     USER_AGENT = "nas-media-manager/1.6"
-    DOWNLOAD_ROOT = "NAS_DOWNLOADER_DOWNLOAD_ROOT"
-    MOUNT_ROOT = "NAS_DOWNLOAD_MOUNT_ROOT"
-    MEDIA_LIBRARY_ROOT = "NAS_MEDIA_LIBRARY_ROOT"
 
     @staticmethod
     def env(name: str, required: bool = False) -> str | None:
         value = os.environ.get(name)
         if value:
             return value
-
         if required:
             raise RuntimeError(f"Missing environment variable {name}")
         return None
@@ -26,7 +22,7 @@ class Config:
 
     @classmethod
     def root(cls, name: str) -> pathlib.PurePosixPath:
-        value = pathlib.PurePosixPath(cls.env(name, True))
+        value = pathlib.PurePosixPath(cls.env(name, required=True) or "")
         if not value.is_absolute() or ".." in value.parts:
             raise ValueError(f"{name} must be an absolute path without '..'")
         return value
@@ -43,13 +39,6 @@ class Config:
         ):
             raise ValueError(f"Media category is empty or invalid: {value!r}")
         return category
-
-    @staticmethod
-    def media_tag(value: str) -> str:
-        tag = value.strip()
-        if not tag or len(tag) > 128 or "," in tag or any(char.isspace() for char in tag):
-            raise ValueError(f"Media tag is empty or invalid: {value!r}")
-        return tag
 
     @classmethod
     def category_dir(cls, name: str, category: str | None) -> pathlib.PurePosixPath:
@@ -68,14 +57,14 @@ class Config:
             segment = pathlib.PurePosixPath(part)
             if segment.is_absolute() or ".." in segment.parts:
                 return None
-            base = base / segment
+            base /= segment
 
         try:
-            remainder = base.relative_to(cls.root(cls.DOWNLOAD_ROOT))
+            remainder = base.relative_to(cls.root("NAS_DOWNLOADER_DOWNLOAD_ROOT"))
         except ValueError:
             return None
 
-        return pathlib.Path(cls.root(cls.MOUNT_ROOT), *remainder.parts)
+        return pathlib.Path(cls.root("NAS_DOWNLOAD_MOUNT_ROOT"), *remainder.parts)
 
     @staticmethod
     def validate_http_url(url: str, label: str = "URL") -> str:

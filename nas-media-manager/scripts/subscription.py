@@ -2,25 +2,80 @@
 import argparse
 import datetime
 import hashlib
-import json
 import pathlib
 import re
-import sys
 import urllib.request
 import xml.etree.ElementTree as ET
 from typing import Any
 
-from downloader import DownloadTracker, QBittorrentAdapter
+from common.cli import run_cli
 from common.config import Config
 from common.media_api import TmdbClient
 from common.media_state import MediaState
 
 
+def _slug(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", value.casefold()).strip("-")
+
+
+def _normalized_seasons(subscription: dict[str, Any]) -> list[int]:
+    seasons = subscription.get("seasons")
+    if seasons is not None:
+        return sorted(seasons)
+    season = subscription.get("season")
+    return [season] if season is not None else []
+
+
 class MediaSubscriptions:
-    def __init__(self, path: pathlib.Path | None = None, downloader=QBittorrentAdapter):
+    def __init__(self, path: pathlib.Path | None = None) -> None:
         self.path = path
-        self.downloader = downloader
-        self.downloads = DownloadTracker(path, downloader)
+
+    @staticmethod
+    def _build_identifier(
+        args: argparse.Namespace,
+        seasons: list[int],
+        feed_url: str | None,
+        existing: dict[str, dict[str, Any]],
+    ) -> str:
+        group_key = (args.group_filter or "").strip().casefold()
+        for current in existing.values():
+            if (
+                current.get("mode") != args.mode
+                or current.get("kind") != args.kind
+                or current.get("tmdb_id") != args.tmdb_id
+                or _normalized_seasons(current) != seasons
+            ):
+                continue
+            if args.mode == "search":
+                raise ValueError("Subscription already exists")
+            current_rss = current.get("rss") or {}
+            if (
+                current_rss.get("url") == feed_url
+                and (current_rss.get("group_filter") or "").strip().casefold() == group_key
+            ):
+                raise ValueError("Subscription already exists")
+
+        title_slug = _slug(args.title)
+        if re.search(r"[a-z]", title_slug):
+            base = title_slug
+        else:
+            season_suffix = (
+                "-" + "-".join(f"s{season:02d}" for season in seasons) if seasons else ""
+            )
+            base = f"{args.kind}-{args.tmdb_id}{season_suffix}"
+
+        if base not in existing:
+            return base
+
+        if args.mode == "rss" and args.group_filter:
+            group_slug = _slug(args.group_filter)
+            if re.search(r"[a-z]", group_slug) and f"{base}-{group_slug}" not in existing:
+                return f"{base}-{group_slug}"
+
+        index = 2
+        while f"{base}-{index}" in existing:
+            index += 1
+        return f"{base}-{index}"
 
     def add(self, args: argparse.Namespace) -> dict[str, Any]:
         title = (args.title or "").strip()
@@ -40,15 +95,7 @@ class MediaSubscriptions:
                 raise ValueError("Search subscriptions require TV seasons")
             if args.feed_url:
                 raise ValueError("Search subscriptions do not accept feed-url")
-        elif not args.feed_url:
-            raise ValueError("RSS subscriptions require feed-url")
-
-        identifier = (
-            re.sub(r"[^a-z0-9]+", "-", (args.id or title).casefold()).strip("-")
-            or f"tmdb-{args.tmdb_id}"
-        )
-
-        if args.mode == "search":
+            feed_url = None
             episodes = [
                 item
                 for season in seasons
@@ -57,17 +104,21 @@ class MediaSubscriptions:
             items = {
                 item["item_id"]: {
                     **item,
-                    "status": "historical" if self._aired(item) else "pending",
+                    "status": "historical" if self._aired(item, strict=True) else "pending",
                 }
                 for item in episodes
             }
             rss = None
         else:
+            if not args.feed_url:
+                raise ValueError("RSS subscriptions require feed-url")
             feed_url = Config.validate_http_url(args.feed_url, "RSS URL")
-            feed = self._rss_items(feed_url)
             items = {
-                item["item_id"]: {**item, "status": "historical"}
-                for item in feed
+                item["item_id"]: {
+                    **{k: v for k, v in item.items() if k != "entry_xml"},
+                    "status": "historical",
+                }
+                for item in self._rss_items(feed_url)
             }
             rss = {
                 "url": feed_url,
@@ -75,32 +126,31 @@ class MediaSubscriptions:
                 "group_filter": args.group_filter,
             }
 
-        current = MediaState.now()
-        subscription = {
-            "id": identifier,
-            "title": title,
-            "mode": args.mode,
-            "kind": args.kind,
-            "tmdb_id": args.tmdb_id,
-            "season": seasons[0] if len(seasons) == 1 else None,
-            "seasons": seasons or None,
-            "language": args.language,
-            "preference": (args.preference or "").strip() or None,
-            "status": "active",
-            "rss": rss,
-            "category": args.category,
-            "items": items,
-            "created_at": current,
-            "updated_at": current,
-        }
-
         with MediaState.open(self.path, write=True) as state:
-            if identifier in state.subscriptions:
-                raise ValueError("Subscription already exists")
+            identifier = self._build_identifier(args, seasons, feed_url, state.subscriptions)
+            current = MediaState.now()
+            subscription = {
+                "id": identifier,
+                "title": title,
+                "mode": args.mode,
+                "kind": args.kind,
+                "tmdb_id": args.tmdb_id,
+                "season": seasons[0] if len(seasons) == 1 else None,
+                "seasons": seasons or None,
+                "language": args.language,
+                "preference": (args.preference or "").strip() or None,
+                "status": "active",
+                "rss": rss,
+                "category": args.category,
+                "items": items,
+                "created_at": current,
+                "updated_at": current,
+            }
             state.subscriptions[identifier] = subscription
             self._update_subscription(subscription)
+            view = self._view(subscription)
 
-        return {"subscription": self._summary(subscription)}
+        return {"subscription": view}
 
     def remove(self, identifier: str) -> dict[str, Any]:
         with MediaState.open(self.path, write=True) as state:
@@ -108,15 +158,32 @@ class MediaSubscriptions:
         return {"id": identifier, "title": subscription["title"]}
 
     def update(self, args: argparse.Namespace) -> dict[str, Any]:
-        changed: dict[str, Any] = {}
+        has_rss_args = any(
+            value is not None
+            for value in (args.feed_url, args.title_filter, args.group_filter)
+        )
+        new_feed_url = (
+            Config.validate_http_url(args.feed_url, "RSS URL")
+            if args.feed_url is not None
+            else None
+        )
+        baseline_feed: list[dict[str, Any]] | None = None
 
+        with MediaState.open(self.path) as state:
+            current_sub = state.get_subscription(args.id)
+            if current_sub["mode"] != "rss" and has_rss_args:
+                raise ValueError("RSS options cannot be updated on a search subscription")
+            need_fetch = (
+                new_feed_url is not None
+                and new_feed_url != (current_sub.get("rss") or {}).get("url")
+            )
+
+        if need_fetch and new_feed_url is not None:
+            baseline_feed = self._rss_items(new_feed_url)
+
+        changed: dict[str, Any] = {}
         with MediaState.open(self.path, write=True) as state:
             subscription = state.get_subscription(args.id)
-            if subscription["mode"] != "rss" and any(
-                value is not None
-                for value in (args.feed_url, args.title_filter, args.group_filter)
-            ):
-                raise ValueError("RSS options cannot be updated on a search subscription")
 
             if args.title is not None:
                 title = args.title.strip()
@@ -136,11 +203,17 @@ class MediaSubscriptions:
 
             if subscription["mode"] == "rss":
                 rss = subscription.setdefault("rss", {})
-                if args.feed_url is not None:
-                    feed_url = Config.validate_http_url(args.feed_url, "RSS URL")
-                    if feed_url != rss.get("url"):
-                        rss["url"] = feed_url
-                        changed["feed_url"] = feed_url
+                if new_feed_url is not None and new_feed_url != rss.get("url"):
+                    rss["url"] = new_feed_url
+                    changed["feed_url"] = new_feed_url
+                    for entry in baseline_feed or []:
+                        subscription["items"].setdefault(
+                            entry["item_id"],
+                            {
+                                **{k: v for k, v in entry.items() if k != "entry_xml"},
+                                "status": "historical",
+                            },
+                        )
                 if args.title_filter is not None and args.title_filter != rss.get("title_filter"):
                     rss["title_filter"] = args.title_filter
                     changed["title_filter"] = args.title_filter
@@ -154,25 +227,26 @@ class MediaSubscriptions:
                     subscription["preference"] = preference
                     changed["preference"] = preference
 
-            if not changed:
-                raise ValueError("No subscription field changed")
+            if changed:
+                subscription["updated_at"] = MediaState.now()
+            view = self._view(subscription)
 
-            subscription["updated_at"] = MediaState.now()
-            summary = self._summary(subscription)
+        return {"subscription": view, "changed": changed}
 
-        return {"id": summary["id"], "subscription": summary, "changed": changed}
+    def list_subscriptions(
+        self, identifier: str | None = None, refresh: bool = False
+    ) -> dict[str, Any]:
+        if refresh:
+            self._refresh([identifier] if identifier else None, collect_errors=False)
 
-    def status(self, identifier: str | None, refresh: bool, details: bool) -> dict[str, Any]:
-        with MediaState.open(self.path, write=refresh) as state:
-            selected = (
-                [(identifier, state.get_subscription(identifier))]
-                if identifier
-                else sorted(state.subscriptions.items())
-            )
-            changes = [self._sync(state, item) for _, item in selected] if refresh else []
-            subscriptions = [self._summary(item, details) for _, item in selected]
-
-        return {"subscriptions": subscriptions, "changes": changes}
+        with MediaState.open(self.path) as state:
+            if identifier:
+                return {"subscription": self._view(state.get_subscription(identifier))}
+            return {
+                "subscriptions": [
+                    self._view(item) for _, item in sorted(state.subscriptions.items())
+                ]
+            }
 
     def acknowledge_item(self, identifier: str, item_id: str) -> dict[str, Any]:
         with MediaState.open(self.path, write=True) as state:
@@ -182,20 +256,32 @@ class MediaSubscriptions:
             if not already:
                 tracked_id = state.find_download(identifier, item_id)
                 download = state.downloads.get(tracked_id) if tracked_id else None
-                if download and download.get("status") != "handled":
+                if download and download.get("status") not in {
+                    "complete",
+                    "dispatched",
+                    "handled",
+                }:
                     raise ValueError("Subscription download is not ready")
 
-                if subscription["mode"] == "rss" and item.get("status") != "complete":
-                    raise ValueError("Only completed RSS downloads can be acknowledged")
-                if subscription["mode"] == "search" and item.get("status") not in {
-                    "pending",
-                    "complete",
-                }:
-                    raise ValueError("Search item is not ready to be acknowledged")
+                allowed = (
+                    {"complete", "historical"}
+                    if subscription["mode"] == "rss"
+                    else {"pending", "complete", "historical"}
+                )
+                if item.get("status") not in allowed:
+                    raise ValueError(
+                        f"{subscription['mode'].upper()} item is not ready to be acknowledged"
+                    )
+
+                now = MediaState.now()
+                if download:
+                    download.pop("error", None)
+                    download.update(status="handled", updated_at=now)
 
                 item.pop("error", None)
+                item.pop("entry_xml", None)
                 item["status"] = "handled"
-                subscription["updated_at"] = MediaState.now()
+                subscription["updated_at"] = now
                 completed = self._update_subscription(subscription)
             else:
                 completed = subscription.get("status") == "completed"
@@ -217,26 +303,28 @@ class MediaSubscriptions:
             if subscription["mode"] != "rss":
                 raise ValueError("Only RSS items can be skipped")
 
-            already = item.get("status") == "skipped"
-            if not already:
-                if item.get("status") != "pending":
-                    raise ValueError("Only pending RSS items can be skipped")
+            if item.get("status") == "skipped":
+                return {
+                    "id": identifier,
+                    "item_id": item_id,
+                    "already_skipped": True,
+                    "skip_reason": item["skip_reason"],
+                }
 
-                if state.find_download(identifier, item_id) or self.downloader().task_by_tag(
-                    state.item_tag(subscription, item_id)
-                ):
-                    raise ValueError("RSS item already has a download task")
+            if item.get("status") != "pending":
+                raise ValueError("Only pending RSS items can be skipped")
+            if state.find_download(identifier, item_id):
+                raise ValueError("RSS item already has a download task")
 
-                item.update(status="skipped", skip_reason=cleaned_reason)
-                subscription["updated_at"] = MediaState.now()
-
-            final_reason = item["skip_reason"]
+            item.pop("entry_xml", None)
+            item.update(status="skipped", skip_reason=cleaned_reason)
+            subscription["updated_at"] = MediaState.now()
 
         return {
             "id": identifier,
             "item_id": item_id,
-            "already_skipped": already,
-            "skip_reason": final_reason,
+            "already_skipped": False,
+            "skip_reason": cleaned_reason,
         }
 
     def scan_subscriptions(self) -> dict[str, Any]:
@@ -246,37 +334,104 @@ class MediaSubscriptions:
             "pending_downloads": 0,
             "errors": [],
         }
-
-        with MediaState.open(self.path, write=True) as state:
-            for identifier, subscription in sorted(state.subscriptions.items()):
-                try:
-                    changes = self._sync(state, subscription)
-                    for key in ("rss_items", "search_items", "errors"):
-                        result[key].extend(changes.get(key, []))
-                    result["pending_downloads"] += changes.get("pending_downloads", 0)
-                except Exception as exc:
-                    result["errors"].append(
-                        {
-                            "subscription_id": identifier,
-                            "title": subscription.get("title"),
-                            "error_type": type(exc).__name__,
-                            "error": str(exc),
-                        }
-                    )
-
+        for change in self._refresh(None, collect_errors=True):
+            for key in ("rss_items", "search_items", "errors"):
+                result[key].extend(change.get(key, []))
+            result["pending_downloads"] += change.get("pending_downloads", 0)
         return result
 
-    def _sync(self, state: MediaState, subscription: dict[str, Any]) -> dict[str, Any]:
-        return (
-            self._sync_rss(state, subscription)
-            if subscription["mode"] == "rss"
-            else self._sync_search(state, subscription)
-        )
+    def _snapshot_targets(self, identifiers: list[str] | None) -> list[dict[str, Any]]:
+        with MediaState.open(self.path) as state:
+            selected = (
+                [(identifier, state.get_subscription(identifier)) for identifier in identifiers]
+                if identifiers is not None
+                else sorted(state.subscriptions.items())
+            )
+            return [
+                {
+                    "id": identifier,
+                    "title": subscription.get("title"),
+                    "mode": subscription["mode"],
+                    "tmdb_id": subscription["tmdb_id"],
+                    "seasons": _normalized_seasons(subscription),
+                    "language": subscription.get("language", "zh-CN"),
+                    "rss_url": (subscription.get("rss") or {}).get("url"),
+                }
+                for identifier, subscription in selected
+            ]
 
-    def _sync_rss(self, state: MediaState, subscription: dict[str, Any]) -> dict[str, Any]:
+    def _fetch_target(self, snapshot: dict[str, Any]) -> dict[str, Any]:
+        if snapshot["mode"] == "rss":
+            return {"mode": "rss", "feed": self._rss_items(snapshot["rss_url"])}
+
+        episodes = [
+            item
+            for season in snapshot["seasons"]
+            for item in self._episodes(snapshot["tmdb_id"], season, snapshot["language"])
+        ]
+        return {"mode": "search", "episodes": episodes}
+
+    def _refresh(
+        self,
+        identifiers: list[str] | None,
+        *,
+        collect_errors: bool,
+    ) -> list[dict[str, Any]]:
+        snapshots = self._snapshot_targets(identifiers)
+        fetched: list[tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any] | None]] = []
+
+        for snapshot in snapshots:
+            try:
+                fetched.append((snapshot, self._fetch_target(snapshot), None))
+            except Exception as exc:
+                if not collect_errors:
+                    raise
+                fetched.append(
+                    (
+                        snapshot,
+                        None,
+                        {
+                            "subscription_id": snapshot["id"],
+                            "title": snapshot["title"],
+                            "error": str(exc),
+                        },
+                    )
+                )
+
+        changes: list[dict[str, Any]] = []
+        with MediaState.open(self.path, write=True) as state:
+            for snapshot, data, error in fetched:
+                if error is not None:
+                    changes.append(
+                        {
+                            "rss_items": [],
+                            "search_items": [],
+                            "pending_downloads": 0,
+                            "errors": [error],
+                        }
+                    )
+                    continue
+
+                subscription = state.subscriptions.get(snapshot["id"])
+                if subscription is None or data is None:
+                    continue
+
+                if data["mode"] == "rss":
+                    changes.append(self._commit_rss(state, subscription, data["feed"]))
+                else:
+                    changes.append(self._commit_search(state, subscription, data["episodes"]))
+
+        return changes
+
+    @staticmethod
+    def _commit_rss(
+        state: MediaState,
+        subscription: dict[str, Any],
+        feed: list[dict[str, Any]],
+    ) -> dict[str, Any]:
         rss = subscription["rss"]
 
-        for item in self._rss_items(rss["url"]):
+        for item in feed:
             previous = subscription["items"].get(item["item_id"])
             if previous is None:
                 subscription["items"][item["item_id"]] = {**item, "status": "pending"}
@@ -293,7 +448,6 @@ class MediaSubscriptions:
                     "subscription_title": subscription["title"],
                     "rss": rss,
                     "preference": subscription.get("preference"),
-                    "download_tag": state.item_tag(subscription, item_id),
                 }
                 for item_id, item in subscription["items"].items()
                 if item.get("status") == "pending"
@@ -303,11 +457,12 @@ class MediaSubscriptions:
             "errors": [],
         }
 
-    def _sync_search(self, state: MediaState, subscription: dict[str, Any]) -> dict[str, Any]:
-        seasons = subscription.get("seasons")
-        if seasons is None:
-            seasons = [subscription["season"]] if subscription.get("season") is not None else []
-
+    def _commit_search(
+        self,
+        state: MediaState,
+        subscription: dict[str, Any],
+        episodes: list[dict[str, Any]],
+    ) -> dict[str, Any]:
         previous = subscription["items"]
         subscription["items"] = {
             item["item_id"]: {
@@ -315,15 +470,9 @@ class MediaSubscriptions:
                 **item,
                 "status": previous.get(item["item_id"], {}).get("status", "pending"),
             }
-            for season in seasons
-            for item in self._episodes(
-                subscription["tmdb_id"],
-                season,
-                subscription.get("language", "zh-CN"),
-            )
+            for item in episodes
         }
 
-        client = None
         search_items: list[dict[str, Any]] = []
         pending = 0
         waiting = 0
@@ -341,21 +490,7 @@ class MediaSubscriptions:
             queued = state.downloads.get(tracked_id) if tracked_id else None
             if queued:
                 state.sync_download(queued)
-                if queued.get("status") not in {"handled", "error"}:
-                    pending += 1
-                continue
-
-            if client is None:
-                client = self.downloader()
-
-            task = client.task_by_tag(state.item_tag(subscription, item_id))
-            if task:
-                registered, _ = self.downloads.register(
-                    state,
-                    task,
-                    state.item_context(subscription, item_id),
-                )
-                if registered.get("status") not in {"handled", "error"}:
+                if queued.get("status") not in MediaState.SETTLED_DOWNLOADS:
                     pending += 1
                 continue
 
@@ -380,40 +515,42 @@ class MediaSubscriptions:
         }
 
     @staticmethod
-    def _aired(item: dict[str, Any]) -> bool:
+    def _aired(item: dict[str, Any], *, strict: bool = False) -> bool:
         air_date = item.get("air_date")
         if not air_date:
             return False
-
         try:
-            return datetime.date.fromisoformat(str(air_date)) <= datetime.date.today()
+            parsed = datetime.date.fromisoformat(str(air_date))
         except ValueError:
             return False
+        today = datetime.date.today()
+        return parsed < today if strict else parsed <= today
 
     def _update_subscription(self, subscription: dict[str, Any]) -> bool:
         if subscription["mode"] != "search":
             subscription["status"] = "active"
             return False
 
-        items = subscription["items"].values()
-        complete = bool(subscription["items"]) and all(
-            self._aired(item) and item.get("status") in MediaState.TERMINAL_ITEMS
-            for item in items
+        items = list(subscription["items"].values())
+        complete = (
+            bool(items)
+            and any(item.get("status") == "handled" for item in items)
+            and all(
+                self._aired(item) and item.get("status") in MediaState.TERMINAL_ITEMS
+                for item in items
+            )
         )
         subscription["status"] = "completed" if complete else "active"
-
         if complete:
             subscription.setdefault("completed_at", MediaState.now())
         else:
             subscription.pop("completed_at", None)
-
         return complete
 
-    @staticmethod
-    def _summary(subscription: dict[str, Any], details: bool = False) -> dict[str, Any]:
-        items = subscription["items"]
+    @classmethod
+    def _view(cls, subscription: dict[str, Any]) -> dict[str, Any]:
         progress = {
-            "total": len(items),
+            "total": len(subscription["items"]),
             "historical": 0,
             "waiting_air": 0,
             "pending": 0,
@@ -423,20 +560,32 @@ class MediaSubscriptions:
             "skipped": 0,
             "error": 0,
         }
+        active_items: list[dict[str, Any]] = []
 
-        for item in items.values():
+        for item_id, item in subscription["items"].items():
             status = item.get("status", "pending")
-            if status in {"submitted", "downloading"}:
-                status = "downloading"
-            elif (
+            if (
                 status == "pending"
                 and subscription["mode"] == "search"
-                and not MediaSubscriptions._aired(item)
+                and not cls._aired(item)
             ):
                 status = "waiting_air"
 
             if status in progress:
                 progress[status] += 1
+
+            if status == "historical":
+                continue
+
+            entry: dict[str, Any] = {
+                "item_id": item_id,
+                "title": item.get("title"),
+                "status": status,
+            }
+            for field in ("air_date", "published", "source", "page_url", "skip_reason", "error"):
+                if item.get(field):
+                    entry[field] = item[field]
+            active_items.append(entry)
 
         result: dict[str, Any] = {
             "id": subscription["id"],
@@ -444,18 +593,19 @@ class MediaSubscriptions:
             "mode": subscription["mode"],
             "kind": subscription["kind"],
             "tmdb_id": subscription["tmdb_id"],
-            "season": subscription.get("season"),
-            "seasons": subscription.get("seasons")
-            or ([subscription["season"]] if subscription.get("season") is not None else None),
-            "preference": subscription.get("preference"),
+            "category": subscription.get("category"),
+            "language": subscription.get("language"),
             "status": subscription.get("status", "active"),
             "progress": progress,
-            "updated_at": subscription.get("updated_at"),
         }
-        if details:
-            result["items"] = [
-                {"item_id": item_id, **item} for item_id, item in items.items()
-            ]
+        if seasons := _normalized_seasons(subscription):
+            result["seasons"] = seasons
+        if preference := subscription.get("preference"):
+            result["preference"] = preference
+        if subscription["mode"] == "rss" and subscription.get("rss"):
+            result["rss"] = subscription["rss"]
+        if active_items:
+            result["items"] = active_items
         return result
 
     @staticmethod
@@ -464,11 +614,8 @@ class MediaSubscriptions:
         result: list[dict[str, Any]] = []
 
         for row in data.get("episodes", []):
-            if not isinstance(row, dict):
-                continue
-
             number = row.get("episode_number")
-            if not isinstance(number, int) or isinstance(number, bool) or number < 1:
+            if type(number) is not int or number < 1:
                 continue
 
             name = str(row.get("name") or "")
@@ -495,6 +642,7 @@ class MediaSubscriptions:
             root = ET.fromstring(response.read())
 
         wanted = {"title", "pubdate", "published", "updated", "guid", "id"}
+        date_tags = {"pubdate", "published", "updated"}
         result: list[dict[str, Any]] = []
 
         for node in root.iter():
@@ -505,8 +653,6 @@ class MediaSubscriptions:
             source: str | None = None
             page_url: str | None = None
 
-            # Prefer direct children so nested metadata (e.g. <author><id>) does not
-            # shadow entry-level fields.
             for child in list(node):
                 name = child.tag.rsplit("}", 1)[-1].lower()
                 value = (child.text or "").strip()
@@ -526,27 +672,30 @@ class MediaSubscriptions:
                 if page_url is None and name == "link" and rel in {"", "alternate"}:
                     page_url = (child.attrib.get("href") or value).strip() or None
 
-            if source is None:
-                for desc in node.iter():
-                    if desc is node:
-                        continue
-                    name = desc.tag.rsplit("}", 1)[-1].lower()
-                    value = (desc.text or "").strip()
-                    if name == "enclosure":
-                        source = (
-                            desc.attrib.get("url") or desc.attrib.get("href") or ""
-                        ).strip() or None
-                    elif name in {"magneturi", "torrent"} and value:
-                        source = value
-                    if source is not None:
-                        break
-
-            title = values.get("title", "")
             published = (
                 values.get("pubdate")
                 or values.get("published")
                 or values.get("updated", "")
             )
+
+            if source is None or not published:
+                for desc in node.iter():
+                    if desc is node:
+                        continue
+                    name = desc.tag.rsplit("}", 1)[-1].lower()
+                    value = (desc.text or "").strip()
+                    if source is None:
+                        if name == "enclosure":
+                            source = (
+                                desc.attrib.get("url") or desc.attrib.get("href") or ""
+                            ).strip() or None
+                        elif name in {"magneturi", "torrent"} and value:
+                            source = value
+                    if not published and name in date_tags and value:
+                        published = value
+                    if source is not None and published:
+                        break
+
             identity = values.get("guid") or values.get("id") or source or page_url
             if not identity:
                 raise ValueError("RSS item has no stable ID, enclosure URL, or page URL")
@@ -554,7 +703,7 @@ class MediaSubscriptions:
             result.append(
                 {
                     "item_id": hashlib.sha256(identity.encode("utf-8")).hexdigest()[:24],
-                    "title": title,
+                    "title": values.get("title", ""),
                     "published": published,
                     "source": source,
                     "page_url": page_url,
@@ -565,17 +714,16 @@ class MediaSubscriptions:
         return result
 
 
-def main() -> int:
+def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Manage media subscriptions")
     commands = parser.add_subparsers(dest="command", required=True)
 
     add = commands.add_parser("add")
-    add.add_argument("--id")
     add.add_argument("--title", required=True)
     add.add_argument("--mode", choices=["rss", "search"], required=True)
     add.add_argument("--kind", choices=["tv", "movie"], required=True)
     add.add_argument("--tmdb-id", required=True, type=int)
-    add.add_argument("--season", type=int, action="append", help="Repeat for multiple seasons")
+    add.add_argument("--season", type=int, action="append")
     add.add_argument("--language", default="zh-CN")
     add.add_argument("--preference", default="")
     add.add_argument("--feed-url")
@@ -596,12 +744,9 @@ def main() -> int:
     update.add_argument("--title-filter")
     update.add_argument("--group-filter")
 
-    status = commands.add_parser("status")
-    status.add_argument("--id")
-    status.add_argument("--refresh", action="store_true")
-    status.add_argument("--details", action="store_true")
-
-    commands.add_parser("list")
+    list_cmd = commands.add_parser("list")
+    list_cmd.add_argument("--id")
+    list_cmd.add_argument("--refresh", action="store_true")
 
     ack = commands.add_parser("ack")
     ack.add_argument("--id", required=True)
@@ -612,70 +757,40 @@ def main() -> int:
     skip.add_argument("--item-id", required=True)
     skip.add_argument("--reason", required=True)
 
-    args = parser.parse_args()
+    return parser
+
+
+def _dispatch() -> tuple[str, dict[str, Any]]:
+    args = _build_parser().parse_args()
     manager = MediaSubscriptions()
 
     if args.command == "add":
-        code, message, result = "SUBSCRIPTION_ADDED", "Subscription added", manager.add(args)
-    elif args.command == "remove":
-        code, message, result = (
-            "SUBSCRIPTION_REMOVED",
+        return "Subscription added", manager.add(args)
+    if args.command == "remove":
+        return (
             "Subscription removed; downloads and media were not changed",
             manager.remove(args.id),
         )
-    elif args.command == "update":
-        code, message, result = (
-            "SUBSCRIPTION_UPDATED",
-            "Subscription updated",
-            manager.update(args),
-        )
-    elif args.command == "list":
-        items = manager.status(None, False, False)["subscriptions"]
-        code, message, result = "SUBSCRIPTIONS", "Subscription list", {
-            "subscriptions": items,
-            "count": len(items),
-        }
-    elif args.command == "status":
-        result = manager.status(args.id, args.refresh, args.details)
-        result["count"] = len(result["subscriptions"])
-        code, message = "SUBSCRIPTION_STATUS", "Subscription status"
-    elif args.command == "skip":
+    if args.command == "update":
+        result = manager.update(args)
+        return "Subscription updated" if result["changed"] else "No changes", result
+    if args.command == "list":
+        return "Subscription list", manager.list_subscriptions(args.id, args.refresh)
+    if args.command == "skip":
         result = manager.skip_item(args.id, args.item_id, args.reason)
-        code, message = (
-            "ITEM_ALREADY_SKIPPED" if result.pop("already_skipped") else "ITEM_SKIPPED",
-            "RSS item skipped",
+        message = (
+            "RSS item already skipped" if result.pop("already_skipped") else "RSS item skipped"
         )
-    else:
-        result = manager.acknowledge_item(args.id, args.item_id)
-        code, message = (
-            "ITEM_ALREADY_ACKED" if result.pop("already_handled") else "ITEM_ACKED",
-            "Subscription item acknowledged",
-        )
+        return message, result
 
-    print(
-        json.dumps(
-            {"ok": True, "code": code, "message": message, **result},
-            ensure_ascii=False,
-            indent=2,
-        )
+    result = manager.acknowledge_item(args.id, args.item_id)
+    message = (
+        "Subscription item already acknowledged"
+        if result.pop("already_handled")
+        else "Subscription item acknowledged"
     )
-    return 0
+    return message, result
 
 
 if __name__ == "__main__":
-    try:
-        raise SystemExit(main())
-    except Exception as exc:
-        print(
-            json.dumps(
-                {
-                    "ok": False,
-                    "code": "ERROR",
-                    "message": str(exc),
-                    "error_type": type(exc).__name__,
-                },
-                ensure_ascii=False,
-                indent=2,
-            )
-        )
-        raise SystemExit(1)
+    raise SystemExit(run_cli(_dispatch))
