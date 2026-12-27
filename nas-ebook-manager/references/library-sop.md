@@ -1,8 +1,31 @@
-# 书库查询与元数据同步 SOP
+# 入库、书库查询与元数据同步 SOP
 
-用于查看书库列表、搜索已入库作品、查看卷/话清单、触发扫描以及同步系列元数据与封面。
+用于将电子书/漫画文件规范入库，以及查询书库、触发扫描和同步系列元数据与封面。
+
+## 入库流程
+
+收到 `.epub` / `.pdf` / `.cbz` / `.cbr` / `.cb7` / `.cbt` 文件时按以下流程执行：
+
+1. 按 `metadata.md` 确认唯一作品，按 `categories.md` 确定类别；
+2. 调用 `library.py search` 检查书库是否已存在目标书/卷，已存在时询问用户是否覆盖或补充缺卷；
+3. 调用 `library.py import` 入库（`.epub` 自动重写 OPF 的系列、卷号与元数据，并保留或规范化正文语言）；
+4. 调用 `library.py libraries` 获取书库 ID，执行 `library.py scan --library-id <id>` 触发扫描；
+5. 扫描识别出作品后，调用 `library.py search` 取得 `series_id`，执行 `library.py apply-metadata` 写入并锁定系列元数据与封面。
 
 ## 命令
+
+导入文件入库：
+
+```bash
+python3 "${HERMES_SKILL_DIR}/scripts/library.py" import \
+  --file '<file-path>' \
+  --category '<Books|LightNovels|Manga|Comics>' \
+  --meta-source '<bangumi|google>' \
+  --meta-id '<meta_id>'
+```
+
+- 按卷/话或番外入库时追加 `--volume` / `--chapter` / `--special`；合集覆盖书名用 `--title`；需要覆盖正文语言时追加 `--language`；目标已存在且取得用户确认覆盖后追加 `--overwrite`。
+- 按 `metadata.md` 翻译简介后改传 `--meta-file '<meta.json>'`。
 
 列出书库：
 
@@ -31,8 +54,6 @@ python3 "${HERMES_SKILL_DIR}/scripts/library.py" scan \
   --library-id '<library_id>'
 ```
 
-也可按服务端路径局部扫描：`scan --folder '<server-folder-path>'`。
-
 同步系列元数据与封面（支持在线源、本地 JSON 或本地封面图片）：
 
 ```bash
@@ -55,10 +76,10 @@ python3 "${HERMES_SKILL_DIR}/scripts/library.py" refresh \
 
 ## 书库作品展示
 
-向用户列出书库搜索结果或作品信息时，按下方格式展示（项间空一行），缺失项省略：
+向用户列出书库搜索结果或作品信息时，按下方表格列出，缺失项写 `-`：
 
-```text
-1. **<name>**（<format>｜书库：<library_name>）
-   - 原名：<localized_name>
-   - ID：`<series_id>`｜卷数：<卷数或范围>
+```markdown
+| 名称 | 原名 | 格式 | 书库 | 卷数 | ID |
+| --- | --- | --- | --- | --- | --- |
+| <name> | <localized_name> | <format> | <library_name> | <卷数或范围> | `<series_id>` |
 ```

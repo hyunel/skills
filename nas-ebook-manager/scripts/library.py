@@ -5,11 +5,26 @@ from typing import Any
 from ebook.cli import run_cli
 from ebook.library import LibraryClient
 from ebook.metadata import MetadataService
+from ebook.storage import BookStorage
 
 
 def main() -> tuple[str, dict[str, Any]]:
-    parser = argparse.ArgumentParser(description="Query and manage the e-book library server")
+    parser = argparse.ArgumentParser(description="Import files and manage the e-book library server")
     commands = parser.add_subparsers(dest="command", required=True)
+
+    imp = commands.add_parser("import")
+    imp.add_argument("--file", required=True, help="E-book or archive path")
+    imp.add_argument("--category", required=True, choices=sorted(BookStorage.CATEGORIES))
+    imp.add_argument("--meta-source", choices=MetadataService.names())
+    imp.add_argument("--meta-id")
+    imp.add_argument("--meta-file")
+    imp.add_argument("--title", help="Override or supply series title")
+    imp.add_argument("--volume")
+    imp.add_argument("--chapter")
+    imp.add_argument("--item-title")
+    imp.add_argument("--special")
+    imp.add_argument("--language")
+    imp.add_argument("--overwrite", action="store_true")
 
     commands.add_parser("libraries")
 
@@ -21,7 +36,6 @@ def main() -> tuple[str, dict[str, Any]]:
 
     scan = commands.add_parser("scan")
     scan.add_argument("--library-id", type=int)
-    scan.add_argument("--folder")
     scan.add_argument("--force", action="store_true")
 
     apply_meta = commands.add_parser("apply-metadata")
@@ -38,8 +52,27 @@ def main() -> tuple[str, dict[str, Any]]:
     refresh.add_argument("--force", action="store_true")
 
     args = parser.parse_args()
-    client = LibraryClient()
+    if args.command == "import":
+        series_name, meta = MetadataService().resolve(
+            meta_source=args.meta_source,
+            meta_id=args.meta_id,
+            meta_file=args.meta_file,
+            title=args.title,
+        )
+        return "File imported", BookStorage().import_file(
+            args.file,
+            category=args.category,
+            series=series_name,
+            meta=meta,
+            volume=args.volume,
+            chapter=args.chapter,
+            item_title=args.item_title,
+            special=args.special,
+            language=args.language,
+            overwrite=args.overwrite,
+        )
 
+    client = LibraryClient()
     if args.command == "libraries":
         return "Libraries listed", {"libraries": client.libraries()}
     if args.command == "search":
@@ -47,9 +80,7 @@ def main() -> tuple[str, dict[str, Any]]:
     if args.command == "series":
         return "Series loaded", {"series": client.series(args.id)}
     if args.command == "scan":
-        return "Scan queued", client.scan(
-            library_id=args.library_id, folder=args.folder, force=args.force
-        )
+        return "Scan queued", client.scan(library_id=args.library_id, force=args.force)
     if args.command == "apply-metadata":
         meta = MetadataService().load(
             meta_source=args.meta_source,

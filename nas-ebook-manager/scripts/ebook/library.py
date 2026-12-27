@@ -42,7 +42,6 @@ class LibraryClient:
                 "id": row["id"],
                 "name": row["name"],
                 "type": self.LIBRARY_TYPES.get(row.get("type"), str(row.get("type"))),
-                "folders": row.get("folders") or [],
             }
             for row in rows
         ]
@@ -90,7 +89,11 @@ class LibraryClient:
                     "title": title,
                     "is_special": True if ch.get("isSpecial") else None,
                     "pages": ch.get("pages") or None,
-                    "files": [f["filePath"] for f in ch.get("files") or [] if f.get("filePath")],
+                    "files": [
+                        f["filePath"].replace("\\", "/").rsplit("/", 1)[-1]
+                        for f in ch.get("files") or []
+                        if f.get("filePath")
+                    ],
                 }
                 chapters.append({k: v for k, v in chapter_row.items() if v not in (None, "", [])})
             label = self.VOLUME_SENTINELS.get(vol.get("minNumber"), str(vol.get("name") or vol.get("minNumber")))
@@ -116,7 +119,6 @@ class LibraryClient:
             "library_id": info["libraryId"],
             "library_name": info.get("libraryName"),
             "format": self.FORMATS.get(info.get("format"), str(info.get("format"))),
-            "folder_path": info.get("folderPath"),
             "pages": info.get("pages") or 0,
             "has_cover": bool(info.get("hasCoverImage")),
             "cover_locked": bool(info.get("coverImageLocked")),
@@ -125,23 +127,10 @@ class LibraryClient:
         }
         return {k: v for k, v in payload.items() if v not in (None, "", [])}
 
-    def scan(
-        self,
-        *,
-        library_id: int | None = None,
-        folder: str | None = None,
-        force: bool = False,
-    ) -> dict[str, Any]:
-        if library_id is not None and folder:
-            raise ValueError("Provide either --library-id or --folder, not both")
-
+    def scan(self, *, library_id: int | None = None, force: bool = False) -> dict[str, Any]:
         if library_id is not None:
             self.http.post("/api/Library/scan", params={"libraryId": library_id, "force": str(force).lower()})
             return {"scope": "library", "library_id": library_id, "force": force}
-
-        if folder:
-            self.http.post("/api/Library/scan-folder", body={"folderPath": folder, "apiKey": self.api_key})
-            return {"scope": "folder", "folder": folder}
 
         self.http.post("/api/Library/scan-all", params={"force": str(force).lower()})
         return {"scope": "all", "force": force}

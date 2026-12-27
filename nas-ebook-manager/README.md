@@ -1,14 +1,13 @@
 # nas-ebook-manager
 
-面向 NAS 电子书库场景的自动化管理 Skill，配合 **Hermes** 与 **Kavita** 完成图书、轻小说与漫画的元数据刮削、资源搜索直下及书库管理。
+面向 NAS 电子书库场景的自动化管理 Skill，配合 **Hermes** 与 **Kavita** 完成图书、轻小说与漫画的资源搜索、下载入库、元数据刮削及书库管理。
 
 ## 核心能力
 
-- **资源搜索与直下**：
-  - 常规图书：动态查询 `open-slum.org/status.json` 选取可用镜像，由 Agent 访问网页直接下载到目标书库路径。
-  - 轻小说与漫画：通过 `scripts/download.py` 适配 **Novelia**（中文轻小说 `.epub`）、**Komiic**（中文高清漫画单行本/单话 → `.cbz`）与 **MangaDex**（多语言漫画 → `.cbz`），自动写入 `ComicInfo.xml` 并直接落盘到目标路径。
-- **多源元数据刮削**：聚合查询 **Bangumi**（漫画/轻小说/小说）与 **Google Books**（常规图书/技术书/ISBN），输出统一元数据并支持交互确认。
-- **书库 API 集成**：基于 Kavita API 支持列库、搜书、查看卷/话进度、按库或目录触发扫描、写入并锁定系列元数据与封面以及刷新元数据。
+- **资源搜索与下载**：支持常规图书、中文轻小说（Novelia）与漫画（Komiic、MangaDex）的检索与下载，漫画自动打包为 `.cbz` 并写入内嵌元数据。
+- **元数据刮削**：聚合 **Bangumi** 与 **Google Books**，支持按书名或 ISBN 检索作品元数据与封面。
+- **入库整理**：支持将 `.epub`、`.pdf`、`.cbz` 等文件按分类与命名规范入库，并自动补齐 EPUB 的系列、卷号与语言元数据。
+- **书库管理**：对接 Kavita 支持书库检索、卷/话进度查询、触发扫描以及写入并锁定系列元数据与封面。
 
 ## 环境要求
 
@@ -22,7 +21,7 @@
 |---|---|---|
 | `NAS_EBOOK_SERVER_URL` | 是 | Kavita 服务地址，如 `http://192.168.1.10:5000` |
 | `NAS_EBOOK_SERVER_API_KEY` | 是 | Kavita 用户 API Key（位于 User Settings → 3rd Party Clients / Manage Auth Keys） |
-| `NAS_EBOOK_LIBRARY_ROOT` | 是 | Agent 侧挂载的书库根目录（其下包含各分类子目录） |
+| `NAS_EBOOK_LIBRARY_ROOT` | 是 | 书库根目录（其下包含各分类子目录） |
 | `NAS_EBOOK_GOOGLE_API_KEY` | 是 | Google Books API Key（用于常规图书与 ISBN 检索） |
 | `NAS_EBOOK_BGM_API_KEY` | 否 | 可选，Bangumi Personal Access Token（提高限额并支持全量条目） |
 
@@ -58,4 +57,5 @@
 - **图书下载**：「帮我找《三体》的 EPUB」
 - **轻小说**：「下载《无职转生》第 14 卷轻小说」
 - **漫画**：「下载《葬送的芙莉莲》漫画第 1 卷」
+- **入库**：「帮我把这个 EPUB 入库」
 - **书库查询**：「查一下书库里有没有《葬送的芙莉莲》，现在到第几卷了」

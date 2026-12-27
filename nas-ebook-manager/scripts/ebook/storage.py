@@ -2,7 +2,9 @@ import io
 import os
 import pathlib
 import re
+import shutil
 import tempfile
+from typing import Any
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -11,6 +13,7 @@ from ebook.models import BookMetadata
 
 class BookStorage:
     CATEGORIES = frozenset({"Books", "LightNovels", "Manga", "Comics"})
+    SUPPORTED_EXTS = frozenset({".epub", ".pdf", ".cbz", ".cbr", ".cb7", ".cbt"})
     OPF_NS = "http://www.idpf.org/2007/opf"
     DC_NS = "http://purl.org/dc/elements/1.1/"
 
@@ -25,9 +28,10 @@ class BookStorage:
             raise ValueError(f"NAS_EBOOK_LIBRARY_ROOT must be an absolute path without '..': {root}")
         self.root = path
 
-    def _safe_segment(self, value: str, label: str) -> str:
-        cleaned = value.strip()
-        if not cleaned or "/" in cleaned or "\\" in cleaned or "\x00" in cleaned or cleaned in {".", ".."}:
+    def _sanitize_name(self, value: str, label: str) -> str:
+        cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', " ", value)
+        cleaned = re.sub(r"\s+", " ", cleaned).strip(" .")
+        if not cleaned:
             raise ValueError(f"Invalid {label}: {value!r}")
         return cleaned
 
@@ -37,7 +41,7 @@ class BookStorage:
             return f"{int(text):0{width}d}"
         if match := re.fullmatch(r"(\d+)\.(\d+)", text):
             return f"{int(match.group(1)):0{width}d}.{match.group(2)}"
-        return text
+        return self._sanitize_name(text, "number")
 
     def destination(
         self,
@@ -49,13 +53,13 @@ class BookStorage:
         chapter: str | None = None,
         special: str | None = None,
     ) -> pathlib.Path:
-        cat = self._safe_segment(category, "category")
-        if cat.startswith("."):
+        cat = category.strip()
+        if cat not in self.CATEGORIES:
             raise ValueError(f"Invalid category: {category!r}")
-        series_name = self._safe_segment(series, "series name")
+        series_name = self._sanitize_name(series, "series name")
 
         if special:
-            label = self._safe_segment(special, "special name")
+            label = self._sanitize_name(special, "special name")
             stem = f"{series_name} - {label}" if "SP" in label.upper() else f"{series_name} - {label} SP01"
         elif volume is not None and chapter is not None:
             stem = f"{series_name} - v{self._pad_number(volume, 2)} c{self._pad_number(chapter, 3)}"
@@ -86,6 +90,19 @@ class BookStorage:
             pathlib.Path(temp_name).unlink(missing_ok=True)
             raise
 
+    def _atomic_copy(self, src: pathlib.Path, dest: pathlib.Path) -> None:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        fd, temp_name = tempfile.mkstemp(prefix=f".{dest.name}.", dir=str(dest.parent))
+        os.close(fd)
+        temp_path = pathlib.Path(temp_name)
+        try:
+            shutil.copyfile(src, temp_path)
+            os.chmod(temp_path, 0o644)
+            os.replace(temp_path, dest)
+        except Exception:
+            temp_path.unlink(missing_ok=True)
+            raise
+
     def _rewrite_opf(
         self,
         opf_bytes: bytes,
@@ -95,7 +112,7 @@ class BookStorage:
         volume: str | None = None,
         title: str | None = None,
         language: str | None = None,
-    ) -> bytes:
+    ) -> tuple[bytes, str | None]:
         ET.register_namespace("", self.OPF_NS)
         ET.register_namespace("dc", self.DC_NS)
         ET.register_namespace("opf", self.OPF_NS)
@@ -105,7 +122,7 @@ class BookStorage:
         if metadata is None:
             metadata = root.find("metadata")
         if metadata is None:
-            return opf_bytes
+            return opf_bytes, BookMetadata.normalize_language(language or meta.language)
 
         def replace_dc(local_name: str, values: list[str]) -> None:
             if not values:
@@ -127,7 +144,15 @@ class BookStorage:
             node.set("name", name)
             node.set("content", content)
 
-        lang = BookMetadata.normalize_language(language or meta.language)
+        existing_lang = next(
+            (
+                node.text.strip()
+                for node in metadata.findall(f"{{{self.DC_NS}}}language")
+                if node.text and node.text.strip()
+            ),
+            None,
+        )
+        lang = BookMetadata.normalize_language(language or existing_lang or meta.language)
 
         book_title = title or (f"{series} v{volume}" if volume else series)
         replace_dc("title", [book_title])
@@ -142,7 +167,7 @@ class BookStorage:
         if volume is not None:
             set_meta("calibre:series_index", str(volume))
 
-        return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+        return ET.tostring(root, encoding="utf-8", xml_declaration=True), lang
 
     def write_epub(
         self,
@@ -154,12 +179,12 @@ class BookStorage:
         volume: str | None = None,
         title: str | None = None,
         language: str | None = None,
-    ) -> None:
+    ) -> str | None:
         if not data.startswith(b"PK\x03\x04"):
-            raise RuntimeError(f"Downloaded file is not a valid EPUB archive: {dest.name}")
+            raise RuntimeError(f"File is not a valid EPUB archive: {dest.name}")
         if not series:
             self._atomic_write(dest, data)
-            return
+            return BookMetadata.normalize_language(language)
 
         with zipfile.ZipFile(io.BytesIO(data), "r") as src:
             container = ET.fromstring(src.read("META-INF/container.xml"))
@@ -173,10 +198,11 @@ class BookStorage:
             )
             if rootfile is None:
                 self._atomic_write(dest, data)
-                return
+                return BookMetadata.normalize_language(language)
 
             opf_path = rootfile.attrib["full-path"]
-            updated_opf = self._rewrite_opf(
+
+            updated_opf, resolved_lang = self._rewrite_opf(
                 src.read(opf_path),
                 meta or BookMetadata(title=series),
                 series=series,
@@ -210,6 +236,64 @@ class BookStorage:
             except Exception:
                 out_path.unlink(missing_ok=True)
                 raise
+            return resolved_lang
+
+    def import_file(
+        self,
+        source_path: str | pathlib.Path,
+        *,
+        category: str,
+        series: str,
+        meta: BookMetadata | None = None,
+        volume: str | None = None,
+        chapter: str | None = None,
+        item_title: str | None = None,
+        special: str | None = None,
+        language: str | None = None,
+        overwrite: bool = False,
+    ) -> dict[str, Any]:
+        src = pathlib.Path(source_path).expanduser()
+        if not src.is_file():
+            raise FileNotFoundError(f"Source file not found: {src}")
+        ext = src.suffix.lower()
+        if ext not in self.SUPPORTED_EXTS:
+            supported = ", ".join(sorted(self.SUPPORTED_EXTS))
+            raise ValueError(f"Unsupported format {ext or '(none)'!r}; supported: {supported}")
+
+        dest = self.destination(
+            category,
+            series,
+            ext,
+            volume=volume,
+            chapter=chapter,
+            special=special,
+        )
+        self.ensure_writable(dest, overwrite)
+
+        if ext == ".epub":
+            resolved_lang = self.write_epub(
+                dest,
+                src.read_bytes(),
+                meta=meta,
+                series=series,
+                volume=volume,
+                title=item_title,
+                language=language,
+            )
+        else:
+            self._atomic_copy(src, dest)
+            resolved_lang = BookMetadata.normalize_language(language)
+
+        result = {
+            "source_file": str(src),
+            "destination": str(dest),
+            "bytes": dest.stat().st_size,
+            "format": ext.lstrip(".").upper(),
+            "language": resolved_lang,
+            "volume": volume,
+            "chapter": chapter,
+        }
+        return {k: v for k, v in result.items() if v is not None}
 
     def write_cbz(
         self,
