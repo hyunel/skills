@@ -32,11 +32,10 @@ python3 "${HERMES_SKILL_DIR}/scripts/scrape.py" search \
 
 列出所有可能的候选供用户选择，不得只回复“没有找到唯一匹配”。
 
-按下方格式列出（项间空一行），缺失项直接省略，不得猜测；`原名`与 `title` 相同时省略，`简介`仅在同名条目难以区分时附 1 句：
+按下方表格列出，缺失项写 `-`，不得猜测；`原名`与 `title` 相同时写 `-`，仅在同名条目难以区分时追加`简介`列（1 句简述）：
 
-```text
-1. **<title>**（<剧集/电影>｜<release_date 或 year>）
-   - 原名：<original_title>
-   - TMDB：[<kind>/<id>](https://www.themoviedb.org/<kind>/<id>)｜语言：`<original_language>`
-   - 简介：<一句话简述>
+```markdown
+| 编号 | 名称 | 原名 | 类型 | 日期 | 语言 | TMDB |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | <title> | <original_title> | <剧集/电影> | <release_date 或 year> | `<original_language>` | [<kind>/<id>](https://www.themoviedb.org/<kind>/<id>) |
 ```
