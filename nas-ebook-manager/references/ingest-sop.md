@@ -25,8 +25,8 @@ python3 "${HERMES_SKILL_DIR}/scripts/ingest.py" ingest \
 ```
 
 - 软链接模式传入 `--symlink-target '<书库服务侧可见的绝对路径>'`。
-- 独立单本图书省略 `--volume` 与 `--chapter`；整卷漫画/轻小说省略 `--chapter`；番外/特典使用 `--special '<名称>'`。
-- 公开源无条目时省略 `--meta-source` / `--meta-id`，改传 `--title '<书名>'` 或 `--meta-file '<meta.json>'`。
+- 独立单本图书省略 `--volume` 与 `--chapter`；整卷漫画/轻小说省略 `--chapter`；合订本可传卷范围（如 `--volume '01-03'`）；番外/特典使用 `--special '<名称>'`。
+- 单文件合集复用系列主条目或第 1 部元数据时，可追加 `--title '<合集名>'` 覆盖系列目录与文件名；公开源无条目时省略 `--meta-source` / `--meta-id`，改传 `--title '<书名>'` 或 `--meta-file '<meta.json>'`。
 - 目标已存在且内容不同时脚本会报错；取得用户确认覆盖后再追加 `--overwrite`。
 
 ## 多卷 / 多话批量入库

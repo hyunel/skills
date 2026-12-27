@@ -7,9 +7,9 @@
 1. 按 `metadata.md` 确认目标作品，按 `categories.md` 确定类别；
 2. 先调用 `library.py search` 检查书库是否已存在目标卷/书，已存在时询问用户是否覆盖或补充缺卷；
 3. 按类别对应的“资源来源”搜索，优先选择原生格式（图书/轻小说优先 `.epub`，其次 `.pdf`；漫画优先 `.cbz`/`.zip`/`.epub`）；
-4. 站点需要登录、验证码、人机校验或多因素认证时，立即停止并询问用户处理；
+4. 站点需要登录、验证码、人机校验或多因素认证时，优先切换其他可用镜像；均受限时立即停止并询问用户处理；
 5. 按“下载候选展示”列出候选并取得用户确认；
-6. 用户确认后下载到本地，验证文件非空且格式完整，再按 `ingest-sop.md` 入库。
+6. 确认后获取文件：直链资源下载到本地并校验非空与格式完整；BT 种子或磁力链接交由用户的下载器获取，文件落盘后再按 `ingest-sop.md` 入库。
 
 ## 搜索关键词
 
@@ -19,28 +19,24 @@
 
 ### `Books`（常规图书）
 
-1. 先访问 `https://open-slum.org/status.json`，筛选当前可用（`UP` 且无拦截验证优先）的镜像站点（如 Anna's Archive、Z-Library、LibGen 等）；
-2. 访问可用镜像站点检索书名或 ISBN，必要时切换其他可用镜像。
+1. 先访问 `https://open-slum.org/status.json`，筛选状态为 `UP` 或 `PROTECTED` 的可用镜像（优先 `UP`，`PROTECTED` 镜像如 LibGen 在浏览器中通常可直接访问）；
+2. 访问可用镜像检索书名或 ISBN，遇到拦截验证或超时时切换其他镜像。
 
 ### `LightNovels`（轻小说）
 
-1. 哔哩轻小说：`https://www.bilinovel.com/` / `https://www.linovelib.com/`（更新活跃、带插图）
-2. 轻小说文库：`https://www.wenku8.net/`（经典文库全量，部分资源需登录）
-3. 轻之国度 / 天使动漫：`https://www.lightnovel.fun/`、`https://www.tsdm39.com/`（台版/录入 EPUB，需用户登录）
-4. Nyaa（Literature 分类）/ 动漫花园：`https://nyaa.si/`、`http://share.dmhy.org/`（整套文库本 EPUB / 生肉 BT）
-5. 常规图书渠道：通过 `https://open-slum.org/status.json` 选取可用站点检索 EPUB
+1. Nyaa（Literature 分类）：`https://nyaa.si/?f=0&c=3_0`（整卷文库本 EPUB 与合集种子/磁力）
+2. 动漫花园：`https://share.dmhy.org/`（中文轻小说合集磁力）
+3. 电子书镜像：通过 `https://open-slum.org/status.json` 选取可用镜像检索出版轻小说 EPUB
 
 ### `Manga` 与 `Comics`（漫画）
 
-1. Kmoe 系列（原 vol.moe / mox.moe / kox.moe，如 `https://kxo.moe/`、`https://mox.moe/`，域名可能变动，提供高清 EPUB/MOBI/ZIP 漫画，需用户登录）
-2. Nyaa（Literature 分类）：`https://nyaa.si/`（高清 CBZ/CBR/EPUB 整卷与合集 BT）
-3. 动漫花园：`http://share.dmhy.org/`（中文漫画单行本与合集 BT）
-4. MangaDex：`https://mangadex.org/`（多语言连载漫画）
-5. 常规图书渠道：通过 `https://open-slum.org/status.json` 选取可用站点（覆盖美漫/欧漫及单行本）
+1. Nyaa（Literature 分类）：`https://nyaa.si/?f=0&c=3_0`（高清 CBZ/CBR/EPUB 整卷与合集种子/磁力）
+2. 动漫花园：`https://share.dmhy.org/`（中文漫画单行本与合集磁力）
+3. 电子书镜像：通过 `https://open-slum.org/status.json` 选取可用镜像（覆盖美漫/欧漫及部分单行本）
 
 ## 下载候选展示
 
-请求用户确认下载时，按下方格式列出（项间空一行），缺失项直接省略，用户确认前不开始下载：
+取得用户确认后再开始下载，按下方格式列出候选（项间空一行），缺失项直接省略：
 
 ```text
 1. **<完整资源名>**
