@@ -1,13 +1,12 @@
 import concurrent.futures
 import itertools
+import pathlib
 from typing import Any
 
 from ebook.download.base import DownloadSource
 from ebook.download.komiic import KomiicSource
 from ebook.download.mangadex import MangaDexSource
 from ebook.download.novelia import NoveliaSource
-from ebook.models import DownloadRequest
-from ebook.storage import BookStorage
 
 
 class DownloadService:
@@ -17,13 +16,8 @@ class DownloadService:
         MangaDexSource,
     )
 
-    def __init__(
-        self,
-        sources: list[DownloadSource] | None = None,
-        *,
-        storage: BookStorage | None = None,
-    ) -> None:
-        instances = sources if sources is not None else [cls(storage) for cls in self.SOURCES]
+    def __init__(self, sources: list[DownloadSource] | None = None) -> None:
+        instances = sources if sources is not None else [cls() for cls in self.SOURCES]
         self._sources: dict[str, DownloadSource] = {s.name: s for s in instances}
 
     @classmethod
@@ -63,8 +57,16 @@ class DownloadService:
     def list_items(self, source: str, work_id: str, *, lang: str | None = None) -> dict[str, Any]:
         return self.get(source).list_items(work_id, lang=lang)
 
-    def download(self, source: str, request: DownloadRequest) -> dict[str, Any]:
-        return self.get(source).download(request)
+    def download(
+        self,
+        source: str,
+        work_id: str,
+        item: str,
+        output: str | pathlib.Path,
+        *,
+        overwrite: bool = False,
+    ) -> dict[str, Any]:
+        return self.get(source).download(work_id, item, output, overwrite=overwrite)
 
 
 __all__ = [

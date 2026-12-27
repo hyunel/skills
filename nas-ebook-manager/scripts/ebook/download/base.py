@@ -1,24 +1,20 @@
 from abc import ABC, abstractmethod
 import concurrent.futures
+import os
+import pathlib
+import re
+import tempfile
 from typing import Any
+from xml.dom import minidom
+import zipfile
 
 from ebook.http import HttpClient
-from ebook.models import DownloadRequest
-from ebook.storage import BookStorage
+from ebook.models import BookMetadata
 
 
 class DownloadSource(ABC):
     name: str
     http: HttpClient
-
-    def __init__(self, storage: BookStorage | None = None) -> None:
-        self._storage = storage
-
-    @property
-    def storage(self) -> BookStorage:
-        if self._storage is None:
-            self._storage = BookStorage()
-        return self._storage
 
     @abstractmethod
     def search(self, query: str, *, limit: int = 5) -> list[dict[str, Any]]:
@@ -29,12 +25,82 @@ class DownloadSource(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def download(self, request: DownloadRequest) -> dict[str, Any]:
+    def download(
+        self,
+        work_id: str,
+        item: str,
+        output: str | pathlib.Path,
+        *,
+        overwrite: bool = False,
+    ) -> dict[str, Any]:
         raise NotImplementedError
+
+    def _resolve_output(
+        self,
+        output: str | pathlib.Path,
+        default_stem: str,
+        ext: str,
+        *,
+        overwrite: bool = False,
+    ) -> pathlib.Path:
+        raw = str(output)
+        target = pathlib.Path(raw).expanduser()
+        if raw.endswith(("/", "\\")) or (target.exists() and target.is_dir()):
+            safe = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", default_stem).strip(" ._") or self.name
+            if safe.lower().endswith(ext.lower()):
+                dest = target / safe
+            else:
+                dest = target / f"{safe}{ext}"
+        else:
+            dest = target if target.suffix else target.with_suffix(ext)
+
+        if dest.exists() and not overwrite:
+            raise FileExistsError(dest)
+        return dest
+
+    def _atomic_write(self, dest: pathlib.Path, data: bytes) -> None:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        fd, temp_name = tempfile.mkstemp(prefix=f".{dest.name}.", dir=str(dest.parent))
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(data)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.chmod(temp_name, 0o644)
+            os.replace(temp_name, dest)
+        except Exception:
+            pathlib.Path(temp_name).unlink(missing_ok=True)
+            raise
+
+    def _minimal_comic_info(
+        self,
+        *,
+        language: str | None = None,
+        volume: str | None = None,
+        chapter: str | None = None,
+        title: str | None = None,
+    ) -> bytes | None:
+        fields = [
+            ("Title", title),
+            ("Volume", volume),
+            ("Number", chapter),
+            ("LanguageISO", BookMetadata.normalize_language(language)),
+        ]
+        present = [(k, v) for k, v in fields if v not in (None, "")]
+        if not present:
+            return None
+        doc = minidom.Document()
+        root = doc.createElement("ComicInfo")
+        doc.appendChild(root)
+        for tag, value in present:
+            node = doc.createElement(tag)
+            node.appendChild(doc.createTextNode(str(value)))
+            root.appendChild(node)
+        return doc.toprettyxml(indent="  ", encoding="utf-8")
 
     def _save_pages_as_cbz(
         self,
-        request: DownloadRequest,
+        dest: pathlib.Path,
         *,
         page_urls: list[str],
         headers: dict[str, str] | None = None,
@@ -43,20 +109,6 @@ class DownloadSource(ABC):
         item_title: str | None = None,
         language: str | None = None,
     ) -> dict[str, Any]:
-        vol = request.volume if request.volume is not None else volume
-        ch = request.chapter if request.chapter is not None else chapter
-        title = request.item_title or item_title
-
-        dest = self.storage.destination(
-            request.category,
-            request.series,
-            ".cbz",
-            volume=vol,
-            chapter=ch,
-            special=request.special,
-        )
-        self.storage.ensure_writable(dest, request.overwrite)
-
         def fetch_page(index_url: tuple[int, str]) -> tuple[int, str, bytes]:
             idx, url = index_url
             for attempt in range(3):
@@ -75,29 +127,39 @@ class DownloadSource(ABC):
                 key=lambda item: item[0],
             )
 
-        resolved_lang = request.meta.normalize_language(
-            request.language or language or request.meta.language
+        resolved_lang = BookMetadata.normalize_language(language)
+        comic_info = self._minimal_comic_info(
+            language=resolved_lang,
+            volume=volume,
+            chapter=chapter,
+            title=item_title,
         )
 
-        pages = [(name, content) for _, name, content in fetched]
-        comic_info = request.meta.to_comic_info(
-            category=request.category,
-            series=request.series,
-            volume=vol,
-            chapter=ch,
-            title=title,
-            special=request.special,
-            language=resolved_lang,
-        )
-        self.storage.write_cbz(dest, pages, comic_info)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        fd, temp_name = tempfile.mkstemp(prefix=f".{dest.name}.", dir=str(dest.parent))
+        os.close(fd)
+        temp_path = pathlib.Path(temp_name)
+        try:
+            with zipfile.ZipFile(temp_path, "w", compression=zipfile.ZIP_STORED) as zf:
+                for _, filename, content in fetched:
+                    zf.writestr(filename, content)
+                if comic_info is not None:
+                    zf.writestr("ComicInfo.xml", comic_info, compress_type=zipfile.ZIP_DEFLATED)
+            os.chmod(temp_path, 0o644)
+            os.replace(temp_path, dest)
+        except Exception:
+            temp_path.unlink(missing_ok=True)
+            raise
+
         result = {
             "source": self.name,
-            "destination": str(dest),
-            "pages": len(pages),
+            "path": str(dest),
+            "pages": len(fetched),
             "bytes": dest.stat().st_size,
             "format": "CBZ",
             "language": resolved_lang,
-            "volume": vol,
-            "chapter": ch,
+            "volume": volume,
+            "chapter": chapter,
+            "title": item_title,
         }
         return {k: v for k, v in result.items() if v is not None}

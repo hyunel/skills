@@ -154,6 +154,15 @@ class BookStorage:
         )
         lang = BookMetadata.normalize_language(language or existing_lang or meta.language)
 
+        for child in list(metadata):
+            local = child.tag.rsplit("}", 1)[-1]
+            if child.tag.startswith(f"{{{self.DC_NS}}}") and local in {"rights", "source", "relation", "contributor"}:
+                metadata.remove(child)
+            elif local == "meta" and child.attrib.get("name") in {"calibre:title_sort", "generator"}:
+                metadata.remove(child)
+            elif local in {"builder", "builder_version"}:
+                metadata.remove(child)
+
         book_title = title or (f"{series} v{volume}" if volume else series)
         replace_dc("title", [book_title])
         replace_dc("creator", meta.authors)
@@ -162,6 +171,13 @@ class BookStorage:
         replace_dc("date", [meta.published_date] if meta.published_date else [])
         replace_dc("language", [lang] if lang else [])
         replace_dc("subject", list(dict.fromkeys(meta.genres + meta.tags)))
+
+        valid_ids = {child.attrib["id"] for child in metadata if child.attrib.get("id")}
+        for child in list(metadata):
+            if child.tag.rsplit("}", 1)[-1] == "meta":
+                refines = (child.attrib.get("refines") or "").strip()
+                if refines.startswith("#") and refines[1:] not in valid_ids:
+                    metadata.remove(child)
 
         set_meta("calibre:series", series)
         if volume is not None:
@@ -259,6 +275,14 @@ class BookStorage:
         if ext not in self.SUPPORTED_EXTS:
             supported = ", ".join(sorted(self.SUPPORTED_EXTS))
             raise ValueError(f"Unsupported format {ext or '(none)'!r}; supported: {supported}")
+        if src.stat().st_size == 0:
+            raise RuntimeError(f"Source file is empty: {src.name}")
+        if ext == ".pdf":
+            with src.open("rb") as handle:
+                if handle.read(5) != b"%PDF-":
+                    raise RuntimeError(f"File is not a valid PDF document: {src.name}")
+        elif ext == ".cbz" and not zipfile.is_zipfile(src):
+            raise RuntimeError(f"File is not a valid CBZ archive: {src.name}")
 
         dest = self.destination(
             category,
@@ -280,6 +304,19 @@ class BookStorage:
                 title=item_title,
                 language=language,
             )
+        elif ext == ".cbz":
+            resolved_lang = self._import_cbz(
+                src,
+                dest,
+                meta=meta or BookMetadata(title=series),
+                category=category,
+                series=series,
+                volume=volume,
+                chapter=chapter,
+                title=item_title,
+                special=special,
+                language=language,
+            )
         else:
             self._atomic_copy(src, dest)
             resolved_lang = BookMetadata.normalize_language(language)
@@ -295,24 +332,56 @@ class BookStorage:
         }
         return {k: v for k, v in result.items() if v is not None}
 
-    def write_cbz(
+    def _import_cbz(
         self,
+        src: pathlib.Path,
         dest: pathlib.Path,
-        pages: list[tuple[str, bytes]],
-        comic_info: bytes | None = None,
-    ) -> None:
+        *,
+        meta: BookMetadata,
+        category: str,
+        series: str,
+        volume: str | None = None,
+        chapter: str | None = None,
+        title: str | None = None,
+        special: str | None = None,
+        language: str | None = None,
+    ) -> str | None:
+        existing_lang: str | None = None
+        entries: list[tuple[zipfile.ZipInfo, bytes]] = []
+        with zipfile.ZipFile(src, "r") as zf:
+            for info in zf.infolist():
+                if info.filename.lower() == "comicinfo.xml":
+                    try:
+                        ci = ET.fromstring(zf.read(info.filename))
+                        existing_lang = (ci.findtext("LanguageISO") or "").strip() or None
+                    except ET.ParseError:
+                        pass
+                    continue
+                entries.append((info, zf.read(info.filename)))
+
+        resolved_lang = BookMetadata.normalize_language(language or existing_lang or meta.language)
+        comic_info = meta.to_comic_info(
+            category=category,
+            series=series,
+            volume=volume,
+            chapter=chapter,
+            title=title,
+            special=special,
+            language=resolved_lang,
+        )
+
         dest.parent.mkdir(parents=True, exist_ok=True)
         fd, temp_name = tempfile.mkstemp(prefix=f".{dest.name}.", dir=str(dest.parent))
         os.close(fd)
         temp_path = pathlib.Path(temp_name)
         try:
-            with zipfile.ZipFile(temp_path, "w", compression=zipfile.ZIP_STORED) as zf:
-                for filename, content in pages:
-                    zf.writestr(filename, content)
-                if comic_info is not None:
-                    zf.writestr("ComicInfo.xml", comic_info, compress_type=zipfile.ZIP_DEFLATED)
+            with zipfile.ZipFile(temp_path, "w") as zf:
+                for info, content in entries:
+                    zf.writestr(info, content)
+                zf.writestr("ComicInfo.xml", comic_info, compress_type=zipfile.ZIP_DEFLATED)
             os.chmod(temp_path, 0o644)
             os.replace(temp_path, dest)
         except Exception:
             temp_path.unlink(missing_ok=True)
             raise
+        return resolved_lang

@@ -1,28 +1,33 @@
 # 资源搜索与下载 SOP
 
-用于搜索并下载电子书、轻小说与漫画资源，完成入库、扫库及元数据与封面同步。
+用于搜索并下载电子书、轻小说与漫画资源到临时目录，随后经入库流程完成品质抽检、入库、扫库及元数据与封面同步。
 
 ## 流程
 
 1. 按 `metadata.md` 确认目标作品，按 `categories.md` 确定类别；
 2. 调用 `library.py search` 检查书库是否已存在目标书/卷，已存在时询问用户是否覆盖或补充缺卷；
-3. 按下方对应方式搜索并列出候选，取得用户确认后再下载；
-4. 下载并经脚本入库；
+3. 按下方对应方式搜索并列出候选，取得用户确认后下载到临时目录；
+4. 按 `library-sop.md` 完成品质抽检、杂质清理并通过 `library.py import` 入库，入库完成后删除临时文件；
 5. 调用 `library.py libraries` 获取书库 ID，执行 `library.py scan --library-id <id>` 触发扫描；
 6. 扫描识别出作品后，调用 `library.py search` 取得 `series_id`，执行 `library.py apply-metadata` 写入并锁定系列元数据与封面。
 
+## 品质筛选标准
+
+- **常规图书**：优先正规出版社原版或精排版 `.epub`（其次 `.pdf`）；核对书名、作者、出版社、年份、简繁体与体积合理性，筛选掉借热门书名引流的错书、异常偏小的残缺版、非目标形态（如漫画版/扫描版）以及带站点推广后缀的二次打包版。
+- **轻小说与漫画**：漫画在有完整单行本（`book`）时优先单行本，核对语言、页数与清晰度；多卷系列保持版本一致。
+
 ## 常规图书（网页下载）
 
-常规图书通过可用镜像网页下载，再经 `library.py import` 规范入库：
+常规图书通过可用镜像网页下载到临时目录，再经 `library-sop.md` 入库：
 
 1. 访问 `https://open-slum.org/status.json`，筛选状态为 `UP` 或 `PROTECTED` 的可用镜像（优先 `UP`，`PROTECTED` 镜像如 LibGen 在浏览器中通常可直接访问）；
 2. 访问可用镜像按书名、原名或 ISBN 搜索，遇到登录、验证码、人机校验或超时时切换其他镜像；所有镜像均受限时立即停止并询问用户；
-3. 优先选择原生 `.epub`，其次 `.pdf`；按“下载候选展示”列出候选并取得用户确认；
-4. 确认后下载文件，通过 `library.py import` 入库到 `Books`（命令见 `library-sop.md`）。
+3. 按“品质筛选标准”与“下载候选展示”列出候选并取得用户确认；
+4. 确认后下载到临时目录，按 `library-sop.md` 抽检清理并通过 `library.py import` 入库到 `Books`，完成后删除临时文件。
 
-## 轻小说与漫画（脚本直下）
+## 轻小说与漫画（脚本下载）
 
-轻小说（Novelia 整卷中文 `.epub`）与漫画（Komiic 中文单行本/单话、MangaDex 多语言章节，下载图片并直接打包带 `ComicInfo.xml` 的 `.cbz`）通过 `download.py` 完成：
+轻小说（Novelia 整卷中文 `.epub`）与漫画（Komiic 中文单行本/单话、MangaDex 多语言章节，下载图片打包为 `.cbz`）通过 `download.py` 下载到临时目录：
 
 1. 搜索作品（并行查询 Novelia、Komiic、MangaDex）：
 
@@ -39,26 +44,20 @@ python3 "${HERMES_SKILL_DIR}/scripts/download.py" list \
   --id '<work_id>'
 ```
 
-3. 列出候选并取得用户确认后，执行下载入库：
+3. 列出候选并取得用户确认后，下载到临时目录：
 
 ```bash
 python3 "${HERMES_SKILL_DIR}/scripts/download.py" download \
   --source '<novelia|komiic|mangadex>' \
   --id '<work_id>' \
   --item '<item_id_or_filename>' \
-  --category '<LightNovels|Manga|Comics>' \
-  --meta-source '<bangumi|google>' \
-  --meta-id '<meta_id>' \
-  --volume '<volume>' \
-  --chapter '<chapter>'
+  --output '<temp-path>'
 ```
 
-- 下载源会自动写入正文阅读语言（Novelia 为 `zh-Hans-CN`，Komiic 为 `zh-Hant-TW`，MangaDex 取章节 `translatedLanguage`），仅需覆盖时追加 `--language '<语言代码>'`。
-- Komiic 与 MangaDex 省略 `--volume` / `--chapter` 时自动使用条目自带的卷/话号；Novelia 建议显式传入 `--volume`。
-- 单文件合订本可传卷范围（如 `--volume '01-03'`）；番外/特典使用 `--special '<名称>'`；需覆盖系列名时追加 `--title '<书名>'`。
-- 按 `metadata.md` 翻译简介后改传 `--meta-file '<meta.json>'`。
-- 目标文件已存在时脚本会报错，取得用户确认覆盖后再追加 `--overwrite`。
-- 若上述源未收录（如特定出版轻小说或美漫），可补充查询 `https://open-slum.org/status.json` 的可用镜像下载后经 `library.py import` 入库。
+- `--output` 支持文件路径或临时目录，目标已存在时可追加 `--overwrite`。
+- 脚本返回下载路径、正文语言及条目的 `volume` / `chapter`（`.cbz` 同时将语言写入初始 `ComicInfo.xml`），供后续 `library.py import` 使用。
+- 下载完成后按 `library-sop.md` 抽检清理并通过 `library.py import` 入库，最后删除临时文件。
+- 若上述源未收录（如特定出版轻小说或美漫），可补充查询 `https://open-slum.org/status.json` 的可用镜像下载到临时目录后入库。
 
 ## 下载候选展示
 

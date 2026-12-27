@@ -6,7 +6,7 @@
 2. 已知准确 `source` 和 `id` 时执行 `lookup` 校验；
 3. 其余情况执行 `search`，向用户列出候选并取得确认后再进入后续流程；
 4. 若公开源均无匹配，告知用户并询问处理方式；
-5. 若所选条目的简介（`summary`）语言与 `nas_ebook.metadata.language` 不一致，自行翻译 `summary` 为目标语言并写入临时 JSON，后续通过 `--meta-file` 传给 `download.py` 与 `library.py apply-metadata`；书籍阅读语言字段仍按正文实际语言填写。
+5. 若所选条目的简介（`summary`）语言与 `nas_ebook.metadata.language` 不一致，自行翻译 `summary` 为目标语言并写入临时 JSON，后续通过 `--meta-file` 传给 `library.py import` 与 `library.py apply-metadata`；书籍阅读语言字段仍按正文实际语言填写。
 
 ## 多部合并与合集处理
 

@@ -1,17 +1,15 @@
+import pathlib
 from typing import Any
 
 from ebook.download.base import DownloadSource
 from ebook.http import HttpClient
-from ebook.models import DownloadRequest
-from ebook.storage import BookStorage
 
 
 class KomiicSource(DownloadSource):
     name = "komiic"
     BROWSER_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
 
-    def __init__(self, storage: BookStorage | None = None) -> None:
-        super().__init__(storage)
+    def __init__(self) -> None:
         self.http = HttpClient(
             "https://komiic.com",
             headers={
@@ -95,41 +93,36 @@ class KomiicSource(DownloadSource):
         }
         return {k: v for k, v in entry.items() if v not in (None, "", [])}
 
-    def download(self, request: DownloadRequest) -> dict[str, Any]:
-        volume, chapter = request.volume, request.chapter
-        if volume is None and chapter is None and not request.special:
-            listing = self.list_items(request.work_id)
-            match = next(
-                (row for row in listing.get("items") or [] if row["item"] == str(request.item)),
-                None,
-            )
-            if match and match["serial"]:
-                if match["kind"] == "volume":
-                    volume = match["serial"]
-                else:
-                    chapter = match["serial"]
+    def download(
+        self,
+        work_id: str,
+        item: str,
+        output: str | pathlib.Path,
+        *,
+        overwrite: bool = False,
+    ) -> dict[str, Any]:
+        volume: str | None = None
+        chapter: str | None = None
+        listing = self.list_items(work_id)
+        match = next((row for row in listing.get("items") or [] if row["item"] == str(item)), None)
+        if match and match["serial"]:
+            if match["kind"] == "volume":
+                volume = match["serial"]
+            else:
+                chapter = match["serial"]
 
-        dest = self.storage.destination(
-            request.category,
-            request.series,
-            ".cbz",
-            volume=volume,
-            chapter=chapter,
-            special=request.special,
-        )
-        self.storage.ensure_writable(dest, request.overwrite)
-
+        dest = self._resolve_output(output, f"komiic_{work_id}_{item}", ".cbz", overwrite=overwrite)
         images = (
             self._query(
                 "imagesByChapterId",
                 "query imagesByChapterId($chapterId: ID!) { "
                 "imagesByChapterId(chapterId: $chapterId) { id kid } }",
-                {"chapterId": str(request.item)},
+                {"chapterId": str(item)},
             ).get("imagesByChapterId")
             or []
         )
         if not images:
-            raise RuntimeError(f"Komiic chapter {request.item} has no images")
+            raise RuntimeError(f"Komiic chapter {item} has no images")
 
         quota = self._quota()
         if quota["limit"] and quota["remaining"] < len(images):
@@ -139,9 +132,9 @@ class KomiicSource(DownloadSource):
 
         page_urls = [f"https://komiic.com/api/image/{row['kid']}" for row in images]
         return self._save_pages_as_cbz(
-            request,
+            dest,
             page_urls=page_urls,
-            headers={"Referer": f"https://komiic.com/comic/{request.work_id}/chapter/{request.item}/images/all"},
+            headers={"Referer": f"https://komiic.com/comic/{work_id}/chapter/{item}/images/all"},
             volume=volume,
             chapter=chapter,
             language="zh-Hant-TW",

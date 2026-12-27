@@ -120,18 +120,3 @@ class BookMetadata:
             add("Format", "Special")
 
         return doc.toprettyxml(indent="  ", encoding="utf-8")
-
-
-@dataclass(frozen=True)
-class DownloadRequest:
-    work_id: str
-    item: str
-    category: str
-    series: str
-    meta: BookMetadata
-    volume: str | None = None
-    chapter: str | None = None
-    item_title: str | None = None
-    special: str | None = None
-    language: str | None = None
-    overwrite: bool = False

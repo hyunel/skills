@@ -1,17 +1,15 @@
+import pathlib
 import urllib.parse
 from typing import Any
 
 from ebook.download.base import DownloadSource
 from ebook.http import HttpClient
-from ebook.models import DownloadRequest
-from ebook.storage import BookStorage
 
 
 class MangaDexSource(DownloadSource):
     name = "mangadex"
 
-    def __init__(self, storage: BookStorage | None = None) -> None:
-        super().__init__(storage)
+    def __init__(self) -> None:
         self.http = HttpClient("https://api.mangadex.org")
 
     def _title_from(self, attrs: dict[str, Any]) -> str:
@@ -106,39 +104,33 @@ class MangaDexSource(DownloadSource):
         }
         return {k: v for k, v in entry.items() if v not in (None, "", [])}
 
-    def download(self, request: DownloadRequest) -> dict[str, Any]:
-        volume, chapter, item_title = request.volume, request.chapter, request.item_title
-        chapter_lang: str | None = None
-        if (volume is None and chapter is None and not request.special) or not request.language:
-            ch_info = self.http.get(f"/chapter/{urllib.parse.quote(request.item)}")
-            attrs = ((ch_info or {}).get("data") or {}).get("attributes") or {}
-            if volume is None and chapter is None and not request.special:
-                volume = attrs.get("volume") or None
-                chapter = attrs.get("chapter") or None
-                item_title = item_title or attrs.get("title") or None
-            if translated := attrs.get("translatedLanguage"):
-                chapter_lang = "zh-Hans-CN" if translated == "zh" else translated
+    def download(
+        self,
+        work_id: str,
+        item: str,
+        output: str | pathlib.Path,
+        *,
+        overwrite: bool = False,
+    ) -> dict[str, Any]:
+        ch_info = self.http.get(f"/chapter/{urllib.parse.quote(item)}")
+        attrs = ((ch_info or {}).get("data") or {}).get("attributes") or {}
+        volume = attrs.get("volume") or None
+        chapter = attrs.get("chapter") or None
+        item_title = attrs.get("title") or None
+        translated = attrs.get("translatedLanguage")
+        chapter_lang = ("zh-Hans-CN" if translated == "zh" else translated) if translated else None
 
-        dest = self.storage.destination(
-            request.category,
-            request.series,
-            ".cbz",
-            volume=volume,
-            chapter=chapter,
-            special=request.special,
-        )
-        self.storage.ensure_writable(dest, request.overwrite)
-
-        at_home = self.http.get(f"/at-home/server/{urllib.parse.quote(request.item)}")
+        dest = self._resolve_output(output, f"mangadex_{item}", ".cbz", overwrite=overwrite)
+        at_home = self.http.get(f"/at-home/server/{urllib.parse.quote(item)}")
         base_url = at_home["baseUrl"].rstrip("/")
         ch_data = at_home["chapter"]
         filenames = ch_data.get("data") or []
         if not filenames:
-            raise RuntimeError(f"MangaDex chapter {request.item} has no downloadable pages")
+            raise RuntimeError(f"MangaDex chapter {item} has no downloadable pages")
 
         page_urls = [f"{base_url}/data/{ch_data['hash']}/{fname}" for fname in filenames]
         return self._save_pages_as_cbz(
-            request,
+            dest,
             page_urls=page_urls,
             volume=volume,
             chapter=chapter,
