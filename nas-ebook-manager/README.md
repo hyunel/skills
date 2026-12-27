@@ -1,22 +1,20 @@
 # nas-ebook-manager
 
-面向 NAS 电子书库场景的自动化管理 Skill，配合 **Hermes** 与 **Kavita** 完成图书、轻小说与漫画的资源搜索下载、元数据刮削、规范入库及书库管理。
+面向 NAS 电子书库场景的自动化管理 Skill，配合 **Hermes** 与 **Kavita** 完成图书、轻小说与漫画的元数据刮削、资源搜索直下及书库管理。
 
 ## 核心能力
 
-- **资源搜索与下载**：常规图书动态查询 `open-slum.org/status.json` 选取可用镜像由 Agent 访问下载；轻小说与漫画支持 Nyaa、动漫花园及可用电子书镜像。
+- **资源搜索与直下**：
+  - 常规图书：动态查询 `open-slum.org/status.json` 选取可用镜像，由 Agent 访问网页直接下载到目标书库路径。
+  - 轻小说与漫画：通过 `scripts/download.py` 适配 **Novelia**（中文轻小说 `.epub`）、**Komiic**（中文高清漫画单行本/单话 → `.cbz`）与 **MangaDex**（多语言漫画 → `.cbz`），自动写入 `ComicInfo.xml` 并直接落盘到目标路径。
 - **多源元数据刮削**：聚合查询 **Bangumi**（漫画/轻小说/小说）与 **Google Books**（常规图书/技术书/ISBN），输出统一元数据并支持交互确认。
-- **规范入库与元数据嵌入**：
-  - 默认以硬链接或软链接入库，保留源文件继续做种并节省空间。
-  - 散装图片目录自动打包为 `.cbz` 并写入符合规范的 `ComicInfo.xml`（含日漫右翻 `YesAndRightToLeft`、`LocalizedSeries` 等）。
-  - 支持通过 `--embed` 生成内嵌 OPF（Dublin Core 与 `calibre:series` / `calibre:series_index`）的 `.epub` 或内嵌 `ComicInfo.xml` 的 `.cbz`。
 - **书库 API 集成**：基于 Kavita API 支持列库、搜书、查看卷/话进度、按库或目录触发扫描、写入并锁定系列元数据与封面以及刷新元数据。
 
 ## 环境要求
 
 - **Agent Harness**：Hermes（Linux）。
 - **Python**：3.10+，仅依赖标准库。
-- **服务端**：Kavita（建议开启书库的 `Enable Metadata` 以读取嵌入式元数据）。
+- **服务端**：Kavita（建议开启书库的 `Enable Metadata` 以读取漫画内嵌 `ComicInfo.xml`）。
 
 ## 环境变量
 
@@ -45,8 +43,7 @@
 <NAS_EBOOK_LIBRARY_ROOT>/
 ├── Books/
 │   └── 三体/
-│       ├── 三体 - v01.epub
-│       └── 三体 - v02.epub
+│       └── 三体.epub
 ├── LightNovels/
 │   └── 无职转生/
 │       └── 无职转生 - v01.epub
@@ -58,7 +55,7 @@
 
 ## 使用示例
 
-- **搜书入库**：「帮我找《三体》的 EPUB，下载并入库」
-- **轻小说追卷**：「找一下《无职转生》第 15 卷 EPUB，刮削后入库」
-- **漫画整理**：「把 `/tmp/frieren-v01` 里的漫画图片打包入库并触发扫描」
+- **图书下载**：「帮我找《三体》的 EPUB」
+- **轻小说**：「下载《无职转生》第 14 卷轻小说」
+- **漫画**：「下载《葬送的芙莉莲》漫画第 1 卷」
 - **书库查询**：「查一下书库里有没有《葬送的芙莉莲》，现在到第几卷了」

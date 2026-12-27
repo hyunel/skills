@@ -42,7 +42,7 @@ python3 "${HERMES_SKILL_DIR}/scripts/library.py" apply-metadata \
   --meta-id '<id>'
 ```
 
-可选传 `--meta-file '<meta.json>'` 或 `--cover '<image-path>'`。
+可选传 `--meta-file '<meta.json>'`（如按 `metadata.md` 翻译简介后的本地 JSON）、`--language '<语言代码>'`（显式覆盖书籍正文阅读语言；省略时保留文件自带语言，缺失时回退元数据语言）或 `--cover '<image-path>'`。
 
 刷新单个作品元数据与封面：
 
