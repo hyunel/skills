@@ -49,6 +49,10 @@ class DownloadSource(ABC):
         if high > 0:
             time.sleep(random.uniform(max(0.0, low), high))
 
+    def _serial_from(self, text: str | None) -> str | None:
+        match = re.search(r"\d+(?:\.\d+)?", text or "")
+        return match.group(0).lstrip("0") or "0" if match else None
+
     def output_path(
         self,
         work_id: str,

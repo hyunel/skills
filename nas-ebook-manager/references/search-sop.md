@@ -16,20 +16,25 @@
 - **常规图书**：优先正规出版社原版或精排版 `.epub`（其次 `.pdf`）；核对书名、作者、出版社、年份、简繁体与体积合理性，筛选掉借热门书名引流的错书、异常偏小的残缺版、非目标形态（如漫画版/扫描版）以及带站点推广后缀的二次打包版。
 - **轻小说与漫画**：漫画在有完整单行本（`volume` / 单行本分组）时优先单行本，核对语言、页数与清晰度；多卷系列保持版本一致。
 
-## 常规图书（网页下载）
+## 常规图书与轻小说（网页下载）
 
-常规图书通过可用镜像网页下载到临时目录，再经 `library-sop.md` 入库：
+常规图书与免登录轻小说站点均原生支持直接下载文件，通过浏览器下载到临时目录，再经 `library-sop.md` 入库：
 
-1. 访问 `https://open-slum.org/status.json`，筛选状态为 `UP` 或 `PROTECTED` 的可用镜像（优先 `UP`，`PROTECTED` 镜像如 LibGen 在浏览器中通常可直接访问）；
-2. 访问可用镜像按书名、原名或 ISBN 搜索，遇到登录、验证码、人机校验或超时时切换其他镜像；所有镜像均受限时立即停止并询问用户；
-3. 按“品质筛选标准”与“下载候选展示”列出候选并取得用户确认；
-4. 确认后下载到临时目录，按 `library-sop.md` 抽检清理并通过 `library.py import` 入库到 `Books`，完成后删除临时文件。
+- **常规图书**：
+  1. 访问 `https://open-slum.org/status.json`，筛选状态为 `UP` 或 `PROTECTED` 的可用镜像（优先 `UP`，`PROTECTED` 镜像如 LibGen 在浏览器中通常可直接访问）；
+  2. 访问可用镜像按书名、原名或 ISBN 搜索，遇到登录、验证码、人机校验或超时时切换其他镜像；所有镜像均受限时立即停止并询问用户；
+  3. 按“品质筛选标准”与“下载候选展示”列出候选并取得用户确认；
+  4. 确认后下载到临时目录，按 `library-sop.md` 抽检清理并通过 `library.py import` 入库到 `Books`，完成后删除临时文件。
+- **中文轻小说**：
+  1. 访问 `https://n.novelia.cc/`，按中文书名或日文原名检索作品（台译与陆译不同时用原名再搜）；
+  2. 打开作品页查看可下载整卷 `.epub` 清单，按“下载候选展示”列出候选并取得用户确认；
+  3. 确认后直接通过网页下载目标卷 `.epub` 到临时目录，按 `library-sop.md` 抽检清理并通过 `library.py import` 入库到 `LightNovels`，完成后删除临时文件。
 
-## 轻小说与漫画（脚本下载）
+## 漫画（脚本下载）
 
-轻小说（Novelia 整卷中文 `.epub`）与漫画（CopyManga 中文单话/单行本、MangaDex 多语言章节、WeebCentral 英文官方高清章节，下载图片打包为 `.cbz`）通过 `download.py` 下载到临时目录：
+在线漫画站原生仅支持分页阅读，通过 `download.py` 检索、拉取整话/整卷图片并打包为 `.cbz` 到临时目录（中文源：CopyManga、GoDa；多语言/英文源：MangaDex、WeebCentral）：
 
-1. 搜索作品（并行查询 Novelia、CopyManga、MangaDex、WeebCentral；中文书名无结果或不全时，结合元数据中的原名或英文名再次搜索）：
+1. 搜索作品（并行查询全部漫画源；中文书名无结果或不全时，结合元数据中的原名、别名或英文名再次搜索；单个源限流或缺失时切换其他源）：
 
 ```bash
 python3 "${HERMES_SKILL_DIR}/scripts/download.py" search \
@@ -40,7 +45,7 @@ python3 "${HERMES_SKILL_DIR}/scripts/download.py" search \
 
 ```bash
 python3 "${HERMES_SKILL_DIR}/scripts/download.py" list \
-  --source '<novelia|copymanga|mangadex|weebcentral>' \
+  --source '<copymanga|goda|mangadex|weebcentral>' \
   --id '<work_id>'
 ```
 
@@ -48,9 +53,9 @@ python3 "${HERMES_SKILL_DIR}/scripts/download.py" list \
 
 ```bash
 python3 "${HERMES_SKILL_DIR}/scripts/download.py" download \
-  --source '<novelia|copymanga|mangadex|weebcentral>' \
+  --source '<copymanga|goda|mangadex|weebcentral>' \
   --id '<work_id>' \
-  --item '<item_id_or_filename>' \
+  --item '<item_id>' \
   --output '<temp-path>'
 ```
 

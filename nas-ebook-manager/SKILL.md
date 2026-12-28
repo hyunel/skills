@@ -61,5 +61,5 @@ required_environment_variables:
 ## 脚本职责
 
 - `scripts/metadata.py`：检索和获取 Bangumi、Google Books 元数据；
-- `scripts/download.py`：搜索轻小说与漫画资源（Novelia、CopyManga、MangaDex、WeebCentral），列出可下载卷/话并下载到指定路径；
+- `scripts/download.py`：搜索在线漫画站（CopyManga、GoDa、MangaDex、WeebCentral），列出可下载卷/话并抓取图片打包为 `.cbz`；
 - `scripts/library.py`：导入电子书/漫画文件入库，以及调用电子书库 API 查询书库与作品、触发扫描、写入并锁定系列元数据与封面。

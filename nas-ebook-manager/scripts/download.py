@@ -7,7 +7,7 @@ from ebook.download import DownloadService
 
 
 def main() -> tuple[str, dict[str, Any]]:
-    parser = argparse.ArgumentParser(description="Search and download light novels and manga")
+    parser = argparse.ArgumentParser(description="Search and download manga from online readers")
     commands = parser.add_subparsers(dest="command", required=True)
 
     search = commands.add_parser("search")

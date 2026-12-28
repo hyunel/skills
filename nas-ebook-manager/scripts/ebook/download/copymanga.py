@@ -105,10 +105,6 @@ class CopyMangaSource(DownloadSource):
                 raise RuntimeError(f"CopyManga API error ({code}): {msg or data}")
         raise last_err or RuntimeError("CopyManga API request failed")
 
-    def _serial_from(self, text: str) -> str | None:
-        match = re.search(r"\d+(?:\.\d+)?", text or "")
-        return match.group(0).lstrip("0") or "0" if match else None
-
     def _hd_url(self, url: str) -> str:
         return re.sub(r"([./])c\d+x\.[a-zA-Z]+$", r"\1c1500x.webp", url)
 

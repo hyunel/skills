@@ -75,12 +75,11 @@ class WeebCentralSource(DownloadSource):
             text = html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", inner))).strip()
             label = re.split(r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b|\d{4}-\d{2}-\d{2}", text)[0]
             label = re.sub(r"\s*Last Read\s*$", "", label, flags=re.I).strip()
-            ch_match = re.search(r"(\d+(?:\.\d+)?)", label)
             items.append(
                 {
                     "item": cid,
                     "name": label or cid,
-                    "chapter": ch_match.group(1).lstrip("0") or "0" if ch_match else None,
+                    "chapter": self._serial_from(label),
                 }
             )
         items.reverse()

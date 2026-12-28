@@ -5,15 +5,15 @@ from typing import Any
 
 from ebook.download.base import DownloadSource, RateLimitError
 from ebook.download.copymanga import CopyMangaSource
+from ebook.download.goda import GoDaSource
 from ebook.download.mangadex import MangaDexSource
-from ebook.download.novelia import NoveliaSource
 from ebook.download.weebcentral import WeebCentralSource
 
 
 class DownloadService:
     SOURCES: tuple[type[DownloadSource], ...] = (
-        NoveliaSource,
         CopyMangaSource,
+        GoDaSource,
         MangaDexSource,
         WeebCentralSource,
     )
@@ -102,8 +102,8 @@ __all__ = [
     "DownloadSource",
     "DownloadService",
     "RateLimitError",
-    "NoveliaSource",
     "CopyMangaSource",
+    "GoDaSource",
     "MangaDexSource",
     "WeebCentralSource",
 ]

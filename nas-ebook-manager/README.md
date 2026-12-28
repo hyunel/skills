@@ -4,7 +4,7 @@
 
 ## 核心能力
 
-- **资源搜索与下载**：支持常规图书、中文轻小说（Novelia）、漫画（CopyManga、MangaDex、WeebCentral）以及 BT 合集（配合 `nas-downloader`）的检索与下载，漫画自动打包为 `.cbz`。
+- **资源搜索与下载**：支持常规图书与中文轻小说（网页下载）、在线漫画（CopyManga、GoDa、MangaDex、WeebCentral，自动打包 `.cbz`）以及 BT 合集（配合 `nas-downloader`）的检索与下载。
 - **元数据刮削**：聚合 **Bangumi** 与 **Google Books**，支持按书名或 ISBN 检索作品元数据与封面。
 - **入库整理**：支持将 `.epub`、`.pdf`、`.cbz` 等文件按分类与命名规范入库，自动补齐 EPUB OPF 与漫画 `ComicInfo.xml` 元数据、清理冗余站点信息与内嵌广告页/水印。
 - **书库管理**：对接 Kavita 支持书库检索、卷/话进度查询、触发扫描以及写入并锁定系列元数据与封面。
