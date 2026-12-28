@@ -4,7 +4,7 @@
 
 ## 核心能力
 
-- **资源搜索与下载**：支持常规图书、中文轻小说（Novelia）与漫画（Komiic、MangaDex）的检索与下载，漫画自动打包为 `.cbz`。
+- **资源搜索与下载**：支持常规图书、中文轻小说（Novelia）、漫画（CopyManga、MangaDex、WeebCentral）以及 BT 合集（配合 `nas-downloader`）的检索与下载，漫画自动打包为 `.cbz`。
 - **元数据刮削**：聚合 **Bangumi** 与 **Google Books**，支持按书名或 ISBN 检索作品元数据与封面。
 - **入库整理**：支持将 `.epub`、`.pdf`、`.cbz` 等文件按分类与命名规范入库，自动补齐 EPUB OPF 与漫画 `ComicInfo.xml` 元数据、清理冗余站点信息与内嵌广告页/水印。
 - **书库管理**：对接 Kavita 支持书库检索、卷/话进度查询、触发扫描以及写入并锁定系列元数据与封面。
@@ -24,6 +24,7 @@
 | `NAS_EBOOK_LIBRARY_ROOT` | 是 | 书库根目录（其下包含各分类子目录） |
 | `NAS_EBOOK_GOOGLE_API_KEY` | 是 | Google Books API Key（用于常规图书与 ISBN 检索） |
 | `NAS_EBOOK_BGM_API_KEY` | 否 | 可选，Bangumi Personal Access Token（提高限额并支持全量条目） |
+| `NAS_EBOOK_COPYMANGA_DOMAIN` | 否 | 可选，自定义 CopyManga API 域名（域名轮换时覆盖默认值） |
 
 ## 分类与目录规范
 

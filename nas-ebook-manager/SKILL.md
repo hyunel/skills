@@ -1,6 +1,6 @@
 ---
 name: nas-ebook-manager
-description: 用于 NAS 电子书、轻小说与漫画的元数据刮削、资源搜索下载、入库及书库管理
+description: 找电子书、轻小说与漫画（含镜像站、直连源与 BT 单行本）、下载、品质清理、元数据刮削、入库及书库管理。用户搜索、下载或整理电子书/轻小说/漫画时使用。
 version: 1.0.0
 author: Hyun
 license: MIT
@@ -8,7 +8,7 @@ platforms: [linux]
 metadata:
   hermes:
     tags: [nas, ebook, manga, light-novel, epub, cbz, metadata]
-    related_skills: []
+    related_skills: [nas-downloader]
     config:
       - key: nas_ebook.metadata.language
         description: Metadata language
@@ -61,5 +61,5 @@ required_environment_variables:
 ## 脚本职责
 
 - `scripts/metadata.py`：检索和获取 Bangumi、Google Books 元数据；
-- `scripts/download.py`：搜索轻小说与漫画资源（Novelia、Komiic、MangaDex），列出可下载卷/话并下载到指定路径；
+- `scripts/download.py`：搜索轻小说与漫画资源（Novelia、CopyManga、MangaDex、WeebCentral），列出可下载卷/话并下载到指定路径；
 - `scripts/library.py`：导入电子书/漫画文件入库，以及调用电子书库 API 查询书库与作品、触发扫描、写入并锁定系列元数据与封面。

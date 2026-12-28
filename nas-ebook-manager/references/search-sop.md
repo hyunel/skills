@@ -27,20 +27,20 @@
 
 ## 轻小说与漫画（脚本下载）
 
-轻小说（Novelia 整卷中文 `.epub`）与漫画（Komiic 中文单行本/单话、MangaDex 多语言章节，下载图片打包为 `.cbz`）通过 `download.py` 下载到临时目录：
+轻小说（Novelia 整卷中文 `.epub`）与漫画（CopyManga 中文单话/单行本、MangaDex 多语言章节、WeebCentral 英文官方高清章节，下载图片打包为 `.cbz`）通过 `download.py` 下载到临时目录：
 
-1. 搜索作品（并行查询 Novelia、Komiic、MangaDex）：
+1. 搜索作品（并行查询 Novelia、CopyManga、MangaDex、WeebCentral）：
 
 ```bash
 python3 "${HERMES_SKILL_DIR}/scripts/download.py" search \
   --query '<书名或原名>'
 ```
 
-2. 查看指定源的可下载卷/话清单（MangaDex 可选 `--lang zh,zh-hk,en` 或 `all`；Komiic 会同时返回当日剩余图片配额）：
+2. 查看指定源的可下载卷/话清单（MangaDex 可选 `--lang zh,zh-hk,en` 或 `all`）：
 
 ```bash
 python3 "${HERMES_SKILL_DIR}/scripts/download.py" list \
-  --source '<novelia|komiic|mangadex>' \
+  --source '<novelia|copymanga|mangadex|weebcentral>' \
   --id '<work_id>'
 ```
 
@@ -48,7 +48,7 @@ python3 "${HERMES_SKILL_DIR}/scripts/download.py" list \
 
 ```bash
 python3 "${HERMES_SKILL_DIR}/scripts/download.py" download \
-  --source '<novelia|komiic|mangadex>' \
+  --source '<novelia|copymanga|mangadex|weebcentral>' \
   --id '<work_id>' \
   --item '<item_id_or_filename>' \
   --output '<temp-path>'
@@ -57,7 +57,20 @@ python3 "${HERMES_SKILL_DIR}/scripts/download.py" download \
 - `--output` 支持文件路径或临时目录，目标已存在时可追加 `--overwrite`。
 - 脚本返回下载路径、正文语言及条目的 `volume` / `chapter`（`.cbz` 同时将语言写入初始 `ComicInfo.xml`），供后续 `library.py import` 使用。
 - 下载完成后按 `library-sop.md` 抽检清理并通过 `library.py import` 入库，最后删除临时文件。
-- 若上述源未收录（如特定出版轻小说或美漫），可补充查询 `https://open-slum.org/status.json` 的可用镜像下载到临时目录后入库。
+
+## BT 资源与登录站点（单行本合集）
+
+获取整套漫画单行本、官方数字版轻小说合集或上述源未收录的作品时，按以下站点补充检索：
+
+- **BT 公开站**：
+  - `https://nyaa.si/?f=0&c=3_0`（Literature 分类：`3_1` 英文官方数字版单行本/轻小说，`3_2` 中文等非英译，`3_3` 日文生肉；检索时可用 `&page=rss&q=<关键词>` 获取结构化 XML）
+  - `https://share.dmhy.org/`（动漫花园漫画与轻小说合集；检索可用 `/topics/rss/rss.xml?keyword=<关键词>`）
+  - 取得用户确认后，交由 `nas-downloader` Skill 提交下载（分类传 `<类别>`、标签传 `nas-ebook-manager`）、登记完成回调（携带 `category`、`meta_source`、`meta_id`、`title` 上下文）并确保下载完成检查 Cron 已创建；下载完成后按 `library-sop.md` 抽检清理并入库。
+- **需登录的单行本站点**：
+  - **Kmoe**（`https://kxx.moe/` / `https://kzz.moe/` / `https://vol.moe/`，Kindle/EPUB 漫画单行本，需登录且有账号配额）
+  - **COMICORES 漫核**（`https://www.comicores.cc/`，台版高清漫画单行本，搜索公开、下载需登录）
+  - 需要从上述站点获取时，停止并请用户完成登录或提供下载文件，随后按 `library-sop.md` 入库。
+- 特定出版轻小说或美漫也可补充查询 `https://open-slum.org/status.json` 的可用镜像。
 
 ## 下载候选展示
 

@@ -4,16 +4,18 @@ import pathlib
 from typing import Any
 
 from ebook.download.base import DownloadSource
-from ebook.download.komiic import KomiicSource
+from ebook.download.copymanga import CopyMangaSource
 from ebook.download.mangadex import MangaDexSource
 from ebook.download.novelia import NoveliaSource
+from ebook.download.weebcentral import WeebCentralSource
 
 
 class DownloadService:
     SOURCES: tuple[type[DownloadSource], ...] = (
         NoveliaSource,
-        KomiicSource,
+        CopyMangaSource,
         MangaDexSource,
+        WeebCentralSource,
     )
 
     def __init__(self, sources: list[DownloadSource] | None = None) -> None:
@@ -73,6 +75,7 @@ __all__ = [
     "DownloadSource",
     "DownloadService",
     "NoveliaSource",
-    "KomiicSource",
+    "CopyMangaSource",
     "MangaDexSource",
+    "WeebCentralSource",
 ]
