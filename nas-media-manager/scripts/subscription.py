@@ -248,37 +248,55 @@ class MediaSubscriptions:
                 ]
             }
 
+    def mark_item(
+        self,
+        identifier: str,
+        item_id: str,
+        status: str,
+        *,
+        task_id: str | None = None,
+        error: str | None = None,
+    ) -> dict[str, Any]:
+        with MediaState.open(self.path, write=True) as state:
+            subscription, item = state.get_item(identifier, item_id)
+            current = item.get("status")
+            if current in {"handled", "skipped"}:
+                raise ValueError(f"Subscription item {item_id} is already {current}")
+            if status == "pending" and current == "historical":
+                raise ValueError(f"Historical item {item_id} cannot be reset to pending")
+
+            item["status"] = status
+            if status == "downloading":
+                item.pop("error", None)
+                if task_id and task_id.strip():
+                    item["task_id"] = task_id.strip().lower()
+            elif status == "pending":
+                item.pop("task_id", None)
+                item.pop("error", None)
+            elif status == "error":
+                if error and error.strip():
+                    item["error"] = error.strip()
+            subscription["updated_at"] = MediaState.now()
+
+        result: dict[str, Any] = {"id": identifier, "item_id": item_id, "status": status}
+        if item.get("task_id"):
+            result["task_id"] = item["task_id"]
+        if item.get("error"):
+            result["error"] = item["error"]
+        return result
+
     def acknowledge_item(self, identifier: str, item_id: str) -> dict[str, Any]:
         with MediaState.open(self.path, write=True) as state:
             subscription, item = state.get_item(identifier, item_id)
             already = item.get("status") == "handled"
 
             if not already:
-                tracked_id = state.find_download(identifier, item_id)
-                download = state.downloads.get(tracked_id) if tracked_id else None
-                if download and download.get("status") not in {
-                    "complete",
-                    "dispatched",
-                    "handled",
-                }:
-                    raise ValueError("Subscription download is not ready")
-
-                allowed = (
-                    {"complete", "historical"}
-                    if subscription["mode"] == "rss"
-                    else {"pending", "complete", "historical"}
-                )
-                if item.get("status") not in allowed:
-                    raise ValueError(
-                        f"{subscription['mode'].upper()} item is not ready to be acknowledged"
-                    )
+                if item.get("status") == "skipped":
+                    raise ValueError("Skipped item cannot be acknowledged")
 
                 now = MediaState.now()
-                if download:
-                    download.pop("error", None)
-                    download.update(status="handled", updated_at=now)
-
                 item.pop("error", None)
+                item.pop("task_id", None)
                 item.pop("entry_xml", None)
                 item["status"] = "handled"
                 subscription["updated_at"] = now
@@ -313,8 +331,6 @@ class MediaSubscriptions:
 
             if item.get("status") != "pending":
                 raise ValueError("Only pending RSS items can be skipped")
-            if state.find_download(identifier, item_id):
-                raise ValueError("RSS item already has a download task")
 
             item.pop("entry_xml", None)
             item.update(status="skipped", skip_reason=cleaned_reason)
@@ -331,13 +347,11 @@ class MediaSubscriptions:
         result: dict[str, Any] = {
             "rss_items": [],
             "search_items": [],
-            "pending_downloads": 0,
             "errors": [],
         }
         for change in self._refresh(None, collect_errors=True):
             for key in ("rss_items", "search_items", "errors"):
                 result[key].extend(change.get(key, []))
-            result["pending_downloads"] += change.get("pending_downloads", 0)
         return result
 
     def _snapshot_targets(self, identifiers: list[str] | None) -> list[dict[str, Any]]:
@@ -402,14 +416,7 @@ class MediaSubscriptions:
         with MediaState.open(self.path, write=True) as state:
             for snapshot, data, error in fetched:
                 if error is not None:
-                    changes.append(
-                        {
-                            "rss_items": [],
-                            "search_items": [],
-                            "pending_downloads": 0,
-                            "errors": [error],
-                        }
-                    )
+                    changes.append({"rss_items": [], "search_items": [], "errors": [error]})
                     continue
 
                 subscription = state.subscriptions.get(snapshot["id"])
@@ -453,7 +460,6 @@ class MediaSubscriptions:
                 if item.get("status") == "pending"
             ],
             "search_items": [],
-            "pending_downloads": 0,
             "errors": [],
         }
 
@@ -474,24 +480,15 @@ class MediaSubscriptions:
         }
 
         search_items: list[dict[str, Any]] = []
-        pending = 0
         waiting = 0
 
         for item_id, item in subscription["items"].items():
-            if item.get("status") in MediaState.TERMINAL_ITEMS | {"error"}:
+            if item.get("status") in MediaState.TERMINAL_ITEMS | {"downloading", "error"}:
                 continue
 
             if not self._aired(item):
                 item["status"] = "pending"
                 waiting += 1
-                continue
-
-            tracked_id = state.find_download(subscription["id"], item_id)
-            queued = state.downloads.get(tracked_id) if tracked_id else None
-            if queued:
-                state.sync_download(queued)
-                if queued.get("status") not in MediaState.SETTLED_DOWNLOADS:
-                    pending += 1
                 continue
 
             item["status"] = "pending"
@@ -509,7 +506,6 @@ class MediaSubscriptions:
         return {
             "rss_items": [],
             "search_items": search_items,
-            "pending_downloads": pending,
             "waiting_air": waiting,
             "errors": [],
         }
@@ -555,7 +551,6 @@ class MediaSubscriptions:
             "waiting_air": 0,
             "pending": 0,
             "downloading": 0,
-            "complete": 0,
             "handled": 0,
             "skipped": 0,
             "error": 0,
@@ -582,7 +577,7 @@ class MediaSubscriptions:
                 "title": item.get("title"),
                 "status": status,
             }
-            for field in ("air_date", "published", "source", "page_url", "skip_reason", "error"):
+            for field in ("air_date", "published", "source", "page_url", "task_id", "skip_reason", "error"):
                 if item.get(field):
                     entry[field] = item[field]
             active_items.append(entry)
@@ -748,6 +743,13 @@ def _build_parser() -> argparse.ArgumentParser:
     list_cmd.add_argument("--id")
     list_cmd.add_argument("--refresh", action="store_true")
 
+    mark = commands.add_parser("mark")
+    mark.add_argument("--id", required=True)
+    mark.add_argument("--item-id", required=True)
+    mark.add_argument("--status", choices=["downloading", "pending", "error"], required=True)
+    mark.add_argument("--task-id")
+    mark.add_argument("--error")
+
     ack = commands.add_parser("ack")
     ack.add_argument("--id", required=True)
     ack.add_argument("--item-id", required=True)
@@ -776,6 +778,17 @@ def _dispatch() -> tuple[str, dict[str, Any]]:
         return "Subscription updated" if result["changed"] else "No changes", result
     if args.command == "list":
         return "Subscription list", manager.list_subscriptions(args.id, args.refresh)
+    if args.command == "mark":
+        return (
+            f"Subscription item marked as {args.status}",
+            manager.mark_item(
+                args.id,
+                args.item_id,
+                args.status,
+                task_id=args.task_id,
+                error=args.error,
+            ),
+        )
     if args.command == "skip":
         result = manager.skip_item(args.id, args.item_id, args.reason)
         message = (

@@ -1,6 +1,6 @@
 ---
 name: nas-media-manager
-description: 用于 NAS 媒体资源搜索、下载任务提交与跟踪、媒体库入库、元数据刮削、字幕整理以及媒体订阅
+description: 找电影、剧集、动漫资源、提交下载、追更订阅（RSS/搜索）、媒体库刮削入库及字幕整理。用户搜索、下载、追更影视动漫或管理媒体库时使用。
 version: 1.6.1
 author: Hyun
 license: MIT
@@ -8,7 +8,7 @@ platforms: [linux]
 metadata:
   hermes:
     tags: [nas, media, download, metadata, subscription, rss, subtitles]
-    related_skills: []
+    related_skills: [nas-downloader]
     config:
       - key: nas_media.link.method
         description: Media linking method
@@ -19,24 +19,9 @@ metadata:
         default: "zh-CN"
         prompt: Metadata language
 required_environment_variables:
-  - name: NAS_DOWNLOADER_BASE_URL
-    prompt: Downloader API base URL
-    required_for: Downloader API access
-  - name: NAS_DOWNLOADER_USERNAME
-    prompt: Downloader username
-    required_for: Downloader username/password authentication
-  - name: NAS_DOWNLOADER_PASSWORD
-    prompt: Downloader password
-    required_for: Downloader username/password authentication
   - name: NAS_METADATA_API_KEY
     prompt: Metadata API key or bearer token
     required_for: Metadata lookup, NFO generation and artwork download
-  - name: NAS_DOWNLOADER_DOWNLOAD_ROOT
-    prompt: Download root as seen by the downloader
-    required_for: Download save paths and completed download path mapping
-  - name: NAS_DOWNLOAD_MOUNT_ROOT
-    prompt: The same download root as mounted for the agent
-    required_for: Reading completed downloads before ingest
   - name: NAS_MEDIA_LIBRARY_ROOT
     prompt: Media library root
     required_for: Media library ingest destination
@@ -50,7 +35,7 @@ required_environment_variables:
 
 处理新的媒体目标时，必须先按 `tmdb.md` 确认唯一项目并取得 `tmdb_id` 与 `kind`，再按 `media-categories.md` 确定媒体类别和目录。不得根据资源网站、文件名、季集编号或目标目录反推类别。查询已有下载任务不需要执行媒体识别。
 
-本 Skill 创建的所有周期 Cron 必须先安装并绑定 `scripts/cron_precheck.py` 生成的 pre-check runner。状态检查、RSS 新条目检测以及 TMDB 已播出缺失集判断由 runner 完成；RSS 新条目交给 Agent 核对后处理。
+订阅周期 Cron 先安装并绑定 `scripts/cron_precheck.py` 生成的 `nas-media-subscriptions.py` runner，先检测 RSS 新条目与 TMDB 已播出缺失集再按需唤醒。
 
 面向用户只报告当前结果或当前需要的操作。不要复述本 Skill 已规定的前提、限制和禁止事项，也不要额外提醒“没有 X 就不能 Y”“避免 X”；只有条件在本次执行中实际触发并阻塞流程时，才说明具体事实并提出必要请求。
 
@@ -67,7 +52,7 @@ required_environment_variables:
 
 | 用户意图 | 入口 SOP |
 |---|---|
-| 下载媒体、查询下载任务 | `download-sop.md` |
+| 下载媒体 | `download-sop.md` |
 | 寻找影视资源 | `search-sop.md` |
 | 刮削入库 | `scrape-sop.md` |
 | 订阅、追更、自动下载新一集 | `subscription-sop.md` |
@@ -80,7 +65,8 @@ required_environment_variables:
 
 ## 脚本职责
 
-- `scripts/downloader.py`：管理下载任务、获取传输信息；
 - `scripts/subscription.py`：管理 RSS 与搜索订阅及其进度；
 - `scripts/scrape.py`：查询 TMDB，并完成链接、刮削和入库；
-- `scripts/cron_precheck.py`：安装下载、订阅 Cron 使用的 pre-check runner。
+- `scripts/cron_precheck.py`：安装订阅 Cron 使用的 pre-check runner。
+
+下载任务的提交、进度查询、完成唤醒与删除交由 `nas-downloader` Skill 处理。

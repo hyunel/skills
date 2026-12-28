@@ -16,7 +16,7 @@
 5. 根据已确认的 `kind` 和用户偏好创建 RSS 订阅或资源搜索订阅，用 `--preference` 记录用户偏好。
 6. 用户选择下载已有剧集时，按 `search-sop.md` 与 `download-sop.md` 直接下载入库，不经过订阅机制；入库后如需标记对应历史条目，直接执行 `subscription.py ack`。
 7. 检查是否存在全局订阅检查 Cron，不存在则创建。
-8. 检查是否存在全局下载状态检查 Cron，不存在则创建。
+8. 确保 `nas-downloader` Skill 的下载完成检查 Cron 已创建（Cron 执行期间无法创建 Cron）。
 
 ## 订阅检查 Cron
 
@@ -34,14 +34,14 @@ cronjob(
     name="nas-media-subscriptions",
     schedule="every 12h",
     script="nas-media-subscriptions.py",
-    skill="nas-media-manager",
-    prompt="按 nas-media-manager 订阅 SOP 处理 Script Output.rss_items：核对发布信息、订阅偏好、媒体库和下载任务，需要的资源提交后立即 track，无需下载的条目用 subscription.py skip 记录原因。Script Output.search_items 按资源搜索 SOP 处理，提交后立即 track。报告 Script Output.errors。如果本次未找到资源且没有发生错误，回复 [SILENT]。",
+    skills=["nas-media-manager", "nas-downloader"],
+    prompt="按 nas-media-manager 订阅 SOP 处理 Script Output.rss_items：核对发布信息、订阅偏好、媒体库和下载任务，需要的资源按 download-sop.md 提交并登记完成回调，无需下载的条目用 subscription.py skip 记录原因。Script Output.search_items 按资源搜索 SOP 处理并提交登记。报告 Script Output.errors。如果本次未找到资源且没有发生错误，回复 [SILENT]。",
 )
 ```
 
-同时按 `download-sop.md` 检查是否存在下载状态检查 Cron，不存在则创建。两个 Cron 只在交互会话创建或更新，Cron 执行期间不管理 Cron。
+同时在交互会话中确保 `nas-downloader` Skill 的下载完成检查 Cron 已创建；Cron 执行期间不管理 Cron。
 
-RSS 条目和搜索剧集使用 `subscription_id + item_id` 标识逻辑任务。任务上下文保存在独立下载队列中。
+RSS 条目和搜索剧集使用 `subscription_id + item_id` 标识逻辑任务。
 
 ## RSS 订阅
 
@@ -77,7 +77,7 @@ python3 "${HERMES_SKILL_DIR}/scripts/subscription.py" add \
 
 Agent 阅读条目的原始 `entry_xml`、发布页面和订阅条件，核实资源覆盖的内容，再对照媒体库和下载器任务。合集所含单集全部已入库、已下载完成或正在下载时，执行 `skip`；不符合订阅条件的条目也执行 `skip`。历史 RSS 条目本身不代表已经下载。
 
-需要下载的资源按 `download-sop.md` 提交，并立即使用 `subscription_id + item_id` 执行 `track`。同一批次先核对单集与合集的重叠内容；合集部分内容已存在、无法只下载缺失部分，或无法确认内容范围时，保持待处理并询问用户。完成检测和入库交给下载状态检查 Cron，入库成功后执行 `ack`。
+需要下载的资源按 `download-sop.md` 提交并登记 `subscription_id + item_id`。同一批次先核对单集与合集的重叠内容；合集部分内容已存在、无法只下载缺失部分，或无法确认内容范围时，保持待处理并询问用户。下载完成并入库成功后执行 `ack`。
 
 跳过已核实无需下载的 RSS 条目：
 
@@ -114,21 +114,21 @@ runner 每次查询 TMDB 中所有选定季并返回全部满足以下条件的 
 
 每个 `search_items` 条目带上订阅记录的 `preference` 和 `media_category`；搜索时按该偏好筛选候选，偏好为空时按 `search-sop.md` 的默认判断。
 
-找到唯一合适资源后按 `download-sop.md` 提交，并立即登记：
+找到唯一合适资源后按 `download-sop.md` 提交并登记完成上下文，再标记订阅条目为下载中：
 
 ```bash
-python3 "${HERMES_SKILL_DIR}/scripts/downloader.py" \
-  track \
-  --task-id '<task_id>' \
-  --subscription-id '<subscription-id>' \
-  --item-id '<item-id>'
+python3 "${HERMES_SKILL_DIR}/scripts/subscription.py" mark \
+  --id '<subscription-id>' \
+  --item-id '<item-id>' \
+  --status downloading \
+  --task-id '<task_id>'
 ```
 
 已有下载任务覆盖该集时等待其入库；媒体库中已经存在该集时直接执行 `subscription.py ack`，无需下载。只有选定季的 TMDB 剧集均有播出日期、全部已经播出且所有非历史剧集均成功入库时，订阅状态才变为 `completed`。
 
 ## 失败条目与重试
 
-处理失败的条目标记为 `error`，不会自动重试。用户要求重试时，可重新手动下载并track媒体的下载任务并提醒用户等待 下载状态检查 Cron 检查并入库（如果已有完成的下载任务则直接重新track即可）。
+处理失败的条目标记为 `error`，不会自动重试。用户要求重试时，重新按 `download-sop.md` 提交登记并执行 `subscription.py mark --status downloading`。
 
 ## 查询与管理订阅
 
@@ -147,14 +147,14 @@ python3 "${HERMES_SKILL_DIR}/scripts/subscription.py" list \
 
 省略 `--id` 时查询全部订阅。
 
-返回的 `progress` 按条目状态计数，互不重叠：`historical`（创建时已有，不处理）、`waiting_air`（未播出）、`pending`（RSS 待 Agent 核对，或剧集待搜索、提交）、`downloading`（已提交，下载中）、`complete`（下载完成，待确认入库）、`handled`（已确认入库）、`skipped`（Agent 已核实无需下载，详情含 `skip_reason`）、`error`（失败）；`total` 为已知条目总数。
+返回的 `progress` 按条目状态计数，互不重叠：`historical`（创建时已有，不处理）、`waiting_air`（未播出）、`pending`（RSS 待核对，或剧集待搜索、提交）、`downloading`（已提交下载，等待完成入库）、`handled`（已确认入库）、`skipped`（已核实无需下载，详情含 `skip_reason`）、`error`（失败）；`total` 为已知条目总数。
 
 向用户列出订阅时，按下方表格列出；`进度`忽略 `historical` 仅列非零项（全为零时写“无待处理”），空项写 `-`：
 
 ```markdown
 | 标题 | 类型 | 模式 | 状态 | 进度 | 偏好 | TMDB | ID |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| <标题> | <剧集 S01 / 电影> | <RSS/搜索> | <进行中/已完结> | <已入库 / 待入库 / 下载中 / 待处理 / 未播出 / 已跳过 / 失败> | <preference> | [<kind>/<tmdb_id>](https://www.themoviedb.org/<kind>/<tmdb_id>) | `<id>` |
+| <标题> | <剧集 S01 / 电影> | <RSS/搜索> | <进行中/已完结> | <已入库 / 下载中 / 待处理 / 未播出 / 已跳过 / 失败> | <preference> | [<kind>/<tmdb_id>](https://www.themoviedb.org/<kind>/<tmdb_id>) | `<id>` |
 ```
 
 修改订阅（只传入需要修改的参数）：
@@ -178,5 +178,4 @@ python3 "${HERMES_SKILL_DIR}/scripts/subscription.py" remove \
   --id '<subscription-id>'
 ```
 
-删除订阅不删除下载器任务、源文件或媒体库文件。
-已经进入下载队列的任务会保留完整媒体上下文并继续由下载状态检查 Cron 处理；订阅检查 Cron 和下载状态检查 Cron 不随单个订阅删除。
+删除订阅不删除已提交的下载任务、源文件或媒体库文件；进行中的下载会继续完成入库，订阅检查 Cron 也不随单个订阅删除。

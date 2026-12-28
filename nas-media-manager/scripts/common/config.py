@@ -44,28 +44,6 @@ class Config:
     def category_dir(cls, name: str, category: str | None) -> pathlib.PurePosixPath:
         return cls.root(name) / cls.media_category(category)
 
-    @classmethod
-    def mounted(cls, source: str | None, *relative: str) -> pathlib.Path | None:
-        if not source:
-            return None
-
-        base = pathlib.PurePosixPath(source)
-        if not base.is_absolute() or ".." in base.parts:
-            return None
-
-        for part in relative:
-            segment = pathlib.PurePosixPath(part)
-            if segment.is_absolute() or ".." in segment.parts:
-                return None
-            base /= segment
-
-        try:
-            remainder = base.relative_to(cls.root("NAS_DOWNLOADER_DOWNLOAD_ROOT"))
-        except ValueError:
-            return None
-
-        return pathlib.Path(cls.root("NAS_DOWNLOAD_MOUNT_ROOT"), *remainder.parts)
-
     @staticmethod
     def validate_http_url(url: str, label: str = "URL") -> str:
         cleaned = (url or "").strip()
