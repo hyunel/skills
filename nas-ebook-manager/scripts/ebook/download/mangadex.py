@@ -1,4 +1,5 @@
 import pathlib
+import time
 import urllib.parse
 from typing import Any
 
@@ -8,9 +9,14 @@ from ebook.http import HttpClient
 
 class MangaDexSource(DownloadSource):
     name = "mangadex"
+    EXT = ".cbz"
+    ITEM_DELAY = (0.5, 1.5)
 
     def __init__(self) -> None:
         self.http = HttpClient("https://api.mangadex.org")
+
+    def _output_stem(self, work_id: str, item: str) -> str:
+        return f"mangadex_{item}"
 
     def _title_from(self, attrs: dict[str, Any]) -> str:
         titles = attrs.get("title") or {}
@@ -53,7 +59,9 @@ class MangaDexSource(DownloadSource):
         def fetch_feed(langs: list[str]) -> list[dict[str, Any]]:
             items: list[dict[str, Any]] = []
             offset = 0
-            while offset < 500:
+            while True:
+                if offset > 0:
+                    time.sleep(0.25)
                 params: list[tuple[str, Any]] = [
                     ("limit", 100),
                     ("offset", offset),
@@ -75,18 +83,20 @@ class MangaDexSource(DownloadSource):
                         if rel.get("type") == "scanlation_group"
                         and (rel.get("attributes") or {}).get("name")
                     ]
-                    item_row = {
-                        "item": row["id"],
-                        "language": attrs.get("translatedLanguage"),
-                        "volume": attrs.get("volume"),
-                        "chapter": attrs.get("chapter"),
-                        "title": attrs.get("title"),
-                        "pages": int(attrs.get("pages") or 0),
-                        "group": ", ".join(groups) if groups else None,
-                    }
-                    items.append({k: v for k, v in item_row.items() if v not in (None, "", [])})
+                    items.append(
+                        {
+                            "item": row["id"],
+                            "language": attrs.get("translatedLanguage"),
+                            "volume": attrs.get("volume"),
+                            "chapter": attrs.get("chapter"),
+                            "title": attrs.get("title") or None,
+                            "pages": int(attrs.get("pages") or 0),
+                            "group": ", ".join(groups) if groups else None,
+                        }
+                    )
                 offset += len(rows)
-                if not rows or offset >= int((page or {}).get("total") or 0):
+                total = int((page or {}).get("total") or 0)
+                if not rows or (total and offset >= total) or (not total and len(rows) < 100):
                     break
             return items
 
@@ -104,14 +114,7 @@ class MangaDexSource(DownloadSource):
         }
         return {k: v for k, v in entry.items() if v not in (None, "", [])}
 
-    def download(
-        self,
-        work_id: str,
-        item: str,
-        output: str | pathlib.Path,
-        *,
-        overwrite: bool = False,
-    ) -> dict[str, Any]:
+    def _download_to(self, work_id: str, item: str, dest: pathlib.Path) -> dict[str, Any]:
         ch_info = self.http.get(f"/chapter/{urllib.parse.quote(item)}")
         attrs = ((ch_info or {}).get("data") or {}).get("attributes") or {}
         volume = attrs.get("volume") or None
@@ -120,7 +123,6 @@ class MangaDexSource(DownloadSource):
         translated = attrs.get("translatedLanguage")
         chapter_lang = ("zh-Hans-CN" if translated == "zh" else translated) if translated else None
 
-        dest = self._resolve_output(output, f"mangadex_{item}", ".cbz", overwrite=overwrite)
         at_home = self.http.get(f"/at-home/server/{urllib.parse.quote(item)}")
         base_url = at_home["baseUrl"].rstrip("/")
         ch_data = at_home["chapter"]

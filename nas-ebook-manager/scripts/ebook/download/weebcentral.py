@@ -10,6 +10,8 @@ from ebook.http import HttpClient
 
 class WeebCentralSource(DownloadSource):
     name = "weebcentral"
+    EXT = ".cbz"
+    ITEM_DELAY = (0.5, 1.5)
     BROWSER_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
 
     def __init__(self) -> None:
@@ -17,6 +19,9 @@ class WeebCentralSource(DownloadSource):
             "https://weebcentral.com",
             headers={"User-Agent": self.BROWSER_UA, "Referer": "https://weebcentral.com/"},
         )
+
+    def _output_stem(self, work_id: str, item: str) -> str:
+        return f"weebcentral_{item}"
 
     def _get_html(self, path: str, params: dict[str, Any] | None = None) -> str:
         raw, _ = self.http.get_bytes(path, params=params)
@@ -71,12 +76,13 @@ class WeebCentralSource(DownloadSource):
             label = re.split(r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b|\d{4}-\d{2}-\d{2}", text)[0]
             label = re.sub(r"\s*Last Read\s*$", "", label, flags=re.I).strip()
             ch_match = re.search(r"(\d+(?:\.\d+)?)", label)
-            row = {
-                "item": cid,
-                "name": label or cid,
-                "chapter": ch_match.group(1).lstrip("0") or "0" if ch_match else None,
-            }
-            items.append({k: v for k, v in row.items() if v not in (None, "", [])})
+            items.append(
+                {
+                    "item": cid,
+                    "name": label or cid,
+                    "chapter": ch_match.group(1).lstrip("0") or "0" if ch_match else None,
+                }
+            )
         items.reverse()
         return {
             "source": self.name,
@@ -85,14 +91,7 @@ class WeebCentralSource(DownloadSource):
             "items": items,
         }
 
-    def download(
-        self,
-        work_id: str,
-        item: str,
-        output: str | pathlib.Path,
-        *,
-        overwrite: bool = False,
-    ) -> dict[str, Any]:
+    def _download_to(self, work_id: str, item: str, dest: pathlib.Path) -> dict[str, Any]:
         quoted = urllib.parse.quote(item, safe="")
         body = self._get_html(
             f"/chapters/{quoted}/images",
@@ -106,7 +105,6 @@ class WeebCentralSource(DownloadSource):
         if not page_urls:
             raise RuntimeError(f"WeebCentral chapter {item} has no images")
 
-        dest = self._resolve_output(output, f"weebcentral_{item}", ".cbz", overwrite=overwrite)
         return self._save_pages_as_cbz(
             dest,
             page_urls=page_urls,

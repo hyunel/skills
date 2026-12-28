@@ -3,7 +3,7 @@ import itertools
 import pathlib
 from typing import Any
 
-from ebook.download.base import DownloadSource
+from ebook.download.base import DownloadSource, RateLimitError
 from ebook.download.copymanga import CopyMangaSource
 from ebook.download.mangadex import MangaDexSource
 from ebook.download.novelia import NoveliaSource
@@ -67,13 +67,41 @@ class DownloadService:
         output: str | pathlib.Path,
         *,
         overwrite: bool = False,
+        skip_existing: bool = False,
     ) -> dict[str, Any]:
-        return self.get(source).download(work_id, item, output, overwrite=overwrite)
+        return self.get(source).download(
+            work_id,
+            item,
+            output,
+            overwrite=overwrite,
+            skip_existing=skip_existing,
+        )
+
+    def download_batch(
+        self,
+        source: str,
+        work_id: str,
+        items: list[str],
+        output: str | pathlib.Path,
+        *,
+        overwrite: bool = False,
+        skip_existing: bool = False,
+        delay: float | None = None,
+    ) -> dict[str, Any]:
+        return self.get(source).download_batch(
+            work_id,
+            items,
+            output,
+            overwrite=overwrite,
+            skip_existing=skip_existing,
+            delay=delay,
+        )
 
 
 __all__ = [
     "DownloadSource",
     "DownloadService",
+    "RateLimitError",
     "NoveliaSource",
     "CopyMangaSource",
     "MangaDexSource",

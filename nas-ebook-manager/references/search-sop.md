@@ -14,7 +14,7 @@
 ## 品质筛选标准
 
 - **常规图书**：优先正规出版社原版或精排版 `.epub`（其次 `.pdf`）；核对书名、作者、出版社、年份、简繁体与体积合理性，筛选掉借热门书名引流的错书、异常偏小的残缺版、非目标形态（如漫画版/扫描版）以及带站点推广后缀的二次打包版。
-- **轻小说与漫画**：漫画在有完整单行本（`book`）时优先单行本，核对语言、页数与清晰度；多卷系列保持版本一致。
+- **轻小说与漫画**：漫画在有完整单行本（`volume` / 单行本分组）时优先单行本，核对语言、页数与清晰度；多卷系列保持版本一致。
 
 ## 常规图书（网页下载）
 
@@ -29,7 +29,7 @@
 
 轻小说（Novelia 整卷中文 `.epub`）与漫画（CopyManga 中文单话/单行本、MangaDex 多语言章节、WeebCentral 英文官方高清章节，下载图片打包为 `.cbz`）通过 `download.py` 下载到临时目录：
 
-1. 搜索作品（并行查询 Novelia、CopyManga、MangaDex、WeebCentral）：
+1. 搜索作品（并行查询 Novelia、CopyManga、MangaDex、WeebCentral；中文书名无结果或不全时，结合元数据中的原名或英文名再次搜索）：
 
 ```bash
 python3 "${HERMES_SKILL_DIR}/scripts/download.py" search \
@@ -54,9 +54,10 @@ python3 "${HERMES_SKILL_DIR}/scripts/download.py" download \
   --output '<temp-path>'
 ```
 
-- `--output` 支持文件路径或临时目录，目标已存在时可追加 `--overwrite`。
+- `--output` 支持文件路径或临时目录；可重复传入多个 `--item` 批量下载到临时目录（单次会话内自动按源节流），中断续下追加 `--skip-existing`，确认覆盖已有文件时追加 `--overwrite`。
+- 批量下载多卷/多话或预计耗时的下载，使用后台终端任务执行并开启完成通知（`background=true, notify=true`）。
 - 脚本返回下载路径、正文语言及条目的 `volume` / `chapter`（`.cbz` 同时将语言写入初始 `ComicInfo.xml`），供后续 `library.py import` 使用。
-- 下载完成后按 `library-sop.md` 抽检清理并通过 `library.py import` 入库，最后删除临时文件。
+- 下载完成后按 `library-sop.md` 抽检清理并通过 `library.py import` 依次入库，全部入库后统一执行一次 `library.py scan` 与 `library.py apply-metadata`，最后删除临时目录。
 
 ## BT 资源与登录站点（单行本合集）
 

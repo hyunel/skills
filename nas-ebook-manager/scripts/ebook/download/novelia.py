@@ -9,9 +9,14 @@ from ebook.http import HttpClient
 
 class NoveliaSource(DownloadSource):
     name = "novelia"
+    EXT = ".epub"
+    ITEM_DELAY = (0.5, 1.5)
 
     def __init__(self) -> None:
         self.http = HttpClient("https://n.novelia.cc")
+
+    def _output_stem(self, work_id: str, item: str) -> str:
+        return item
 
     def search(self, query: str, *, limit: int = 5) -> list[dict[str, Any]]:
         data = self.http.get("/api/wenku", params={"query": query, "page": 0, "pageSize": limit})
@@ -46,15 +51,7 @@ class NoveliaSource(DownloadSource):
         }
         return {k: v for k, v in entry.items() if v not in (None, "", [])}
 
-    def download(
-        self,
-        work_id: str,
-        item: str,
-        output: str | pathlib.Path,
-        *,
-        overwrite: bool = False,
-    ) -> dict[str, Any]:
-        dest = self._resolve_output(output, item, ".epub", overwrite=overwrite)
+    def _download_to(self, work_id: str, item: str, dest: pathlib.Path) -> dict[str, Any]:
         path = (
             f"/files-wenku/{urllib.parse.quote(work_id, safe='')}/"
             f"{urllib.parse.quote(item, safe='')}"
