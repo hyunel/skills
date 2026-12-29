@@ -57,7 +57,24 @@ class DownloadService:
         ]
 
     def list_items(self, source: str, work_id: str, *, lang: str | None = None) -> dict[str, Any]:
-        return self.get(source).list_items(work_id, lang=lang)
+        result = self.get(source).list_items(work_id, lang=lang)
+        items = result.get("items") or []
+        groups: dict[str, dict[str, Any]] = {}
+        for item in items:
+            gname = str(item.get("group") or item.get("language") or "default")
+            entry = groups.setdefault(gname, {"group": gname, "count": 0, "kinds": {}, "first": None, "last": None})
+            entry["count"] += 1
+            kind = str(item.get("kind") or ("volume" if item.get("volume") and not item.get("chapter") else "chapter"))
+            entry["kinds"][kind] = entry["kinds"].get(kind, 0) + 1
+            label = item.get("name") or item.get("chapter") or item.get("title") or item.get("item")
+            if entry["first"] is None:
+                entry["first"] = label
+            entry["last"] = label
+        summary = {"total": len(items), "groups": list(groups.values())}
+        ordered = {k: v for k, v in result.items() if k != "items"}
+        ordered["summary"] = summary
+        ordered["items"] = items
+        return ordered
 
     def download(
         self,

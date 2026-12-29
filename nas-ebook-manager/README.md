@@ -12,7 +12,7 @@
 ## 环境要求
 
 - **Agent Harness**：Hermes（Linux）。
-- **Python**：3.10+，仅依赖标准库。
+- **Python**：3.10+，安装依赖：`pip install -r requirements.txt`（或使用 `uv` 等虚拟环境安装）。
 - **服务端**：Kavita（建议开启书库的 `Enable Metadata` 以读取漫画内嵌 `ComicInfo.xml`）。
 
 ## 环境变量
